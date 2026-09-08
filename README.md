@@ -30,6 +30,8 @@ sprite --trust                    # skip bash confirmations
 sprite --model <id>               # pick the model (default: claude-haiku-4-5)
 ```
 
+`-p` exits 0 when the turn completed and every tool call was allowed, 2 when it completed but a bash command or out-of-tree write was denied (the answer on stdout may be incomplete — without `--trust`, headless denies anything not already allowlisted), 1 when the turn never completed, 130 on ctrl-c. Check the code when composing runs with `&`/`wait`.
+
 `--model` only takes Claude models — see the [model overview](https://platform.claude.com/docs/en/about-claude/models/overview) for valid API strings. You can also set `SPRITE_MODEL` in your environment.
 
 First launch will ask for an Anthropic API key. It's saved to `~/.config/sprite/config.json` (or set `ANTHROPIC_API_KEY` to skip the prompt).

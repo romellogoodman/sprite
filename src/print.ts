@@ -6,6 +6,13 @@ import { loadApiKey } from "./config.js";
  * Headless one-shot: run a single turn, write assistant text to stdout and
  * tool activity to stderr, then exit. No TTY, so bash commands that aren't
  * already allowlisted are denied unless --trust is set.
+ *
+ * Exit codes: 0 the turn completed and every tool call it made was allowed;
+ * 2 the turn completed but at least one bash command or out-of-tree write
+ * was denied (the model answered anyway, so stdout may look plausible — a
+ * parent composing `sprite -p` runs with `&`/`wait` needs the code to tell
+ * "did the work" from "gave up"); 1 the turn never completed (no key, API
+ * error); 130 cancelled.
  */
 export async function runPrint(prompt: string, trust: boolean): Promise<void> {
   const apiKey = loadApiKey();
@@ -16,15 +23,18 @@ export async function runPrint(prompt: string, trust: boolean): Promise<void> {
     process.exit(1);
   }
 
+  let denied = 0;
   const ctx = headlessContext({
     trust,
     onBash: async (command) => {
+      denied++;
       process.stderr.write(
         `✗ bash denied (non-interactive): ${command}\n  Re-run with --trust or allowlist the command interactively.\n`,
       );
       return "no";
     },
     onWrite: async (absPath) => {
+      denied++;
       process.stderr.write(
         `✗ write denied (non-interactive): ${absPath}\n  Writes outside the project need confirmation; re-run with --trust or allowlist the directory interactively.\n`,
       );
@@ -60,6 +70,14 @@ export async function runPrint(prompt: string, trust: boolean): Promise<void> {
         process.stderr.write(`✓ done ${s}s · ${e.input} in / ${e.output} out\n`);
       }
     }, controller.signal);
+    if (denied > 0) {
+      // exitCode rather than exit(): stdout may be a pipe, and exit() can
+      // drop buffered output on the floor.
+      process.stderr.write(
+        `✗ ${denied} tool call${denied === 1 ? "" : "s"} denied — exiting 2 (answer above may be incomplete)\n`,
+      );
+      process.exitCode = 2;
+    }
   } catch (err) {
     if (controller.signal.aborted) process.exit(130);
     const msg = err instanceof Error ? err.message : String(err);

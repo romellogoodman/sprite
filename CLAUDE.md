@@ -29,7 +29,7 @@ TypeScript/Node (ESM), `@anthropic-ai/sdk`, `ink`+React for the TUI.
 - `src/tools.ts` — tool defs + execution, `ToolContext`, `headlessContext()`, 50 KB output cap
 - `src/commands.ts` — custom `/command` loader (`.sprite/commands/*.md`)
 - `src/models.ts` — model catalog for the picker and context-window lookup
-- `src/print.ts` — `-p` one-shot mode
+- `src/print.ts` — `-p` one-shot mode; exits 2 when a tool call was denied so a parent composing runs can tell "did the work" from "gave up"
 - `src/session.ts` — JSONL persistence under `~/.config/sprite/sessions/`, cross-session notes under `~/.config/sprite/notes/`
 - `src/config.ts` — API key + per-project bash allowlist
 - `src/completion.ts`, `src/poem.ts` — typeahead matches, spinner phrases
