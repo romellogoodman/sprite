@@ -16,6 +16,8 @@ export function configPath(): string {
 }
 
 type Config = {
+  /** Saved default model spec (`provider/model` or a bare Claude id); see loadDefaultModel. */
+  defaultModel?: string;
   /** Legacy: the Anthropic key, from before per-provider keys. Read always; dropped on next save. */
   apiKey?: string;
   keys?: Record<string, string>;
@@ -89,6 +91,26 @@ export function saveApiKey(apiKey: string): void {
 
 export function clearApiKey(): void {
   clearKey("anthropic");
+}
+
+/**
+ * The model chosen at /login, used when neither --model nor SPRITE_MODEL is
+ * set. Precedence (see `model()` in util.ts): --model > SPRITE_MODEL > this >
+ * the built-in default. Lives in config.json (not providers.json) because it
+ * is a choice, not a provider definition.
+ */
+export function loadDefaultModel(): string | undefined {
+  const m = readConfig().defaultModel;
+  return typeof m === "string" && m ? m : undefined;
+}
+
+export function saveDefaultModel(spec: string): void {
+  writeConfig({ ...readConfig(), defaultModel: spec });
+}
+
+export function clearDefaultModel(): void {
+  const { defaultModel: _drop, ...rest } = readConfig();
+  writeConfig(rest);
 }
 
 // --- providers.json: user-level provider definitions ---
@@ -284,6 +306,59 @@ export function loadProviders(): Record<string, ProviderConfig> {
     out[name] = merged;
   }
   return out;
+}
+
+// --- writing providers.json (from /login) ---
+
+/** Why `name` can't be a provider name, or undefined if it's fine. */
+export function validateProviderName(name: string): string | undefined {
+  if (!name) return "a name is required";
+  if (!NAME_RE.test(name)) return "use letters, digits, . _ - (start with a letter or digit; no \"/\")";
+  return undefined;
+}
+
+/** Why `url` can't be a baseUrl (http or https only), or undefined if it's fine. */
+export function validateBaseUrl(url: string): string | undefined {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return "not a valid URL (try http://localhost:8080/v1)";
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return "must start with http:// or https://";
+  return undefined;
+}
+
+/**
+ * Add or update one provider entry in the user-level providers.json: merged
+ * over any existing entry of that name, every other entry untouched. The file
+ * is created 0600 in the config dir. The merged entry goes through the same
+ * validation as a hand-edited file (so `apiKey` is rejected and a plaintext key
+ * can never land here), and an existing file that doesn't parse is NOT
+ * overwritten — ConfigError instead.
+ */
+export function saveProviderEntry(name: string, entry: Partial<ProviderConfig>): void {
+  const bad = validateProviderName(name);
+  if (bad) throw new ConfigError(`invalid provider name "${name}": ${bad}`);
+  let existing: Record<string, Partial<ProviderConfig>> = {};
+  try {
+    existing = parseProvidersFile(fs.readFileSync(providersPath(), "utf8"));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  const merged = mergeProvider(existing[name] as ProviderConfig | undefined, entry);
+  const providers: Record<string, unknown> = { ...existing, [name]: merged };
+  const text = JSON.stringify({ providers }, null, 2) + "\n";
+  parseProvidersFile(text); // validate before touching disk
+  fs.mkdirSync(configDir(), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(providersPath(), text, { mode: 0o600 });
+  fs.chmodSync(providersPath(), 0o600);
+}
+
+/** Remember a model id (typed at /login) so /model lists it for that provider. */
+export function saveProviderModel(name: string, id: string): void {
+  if (!id) return;
+  saveProviderEntry(name, { models: [{ id }] });
 }
 
 // --- per-project bash allowlist, stored in the USER config dir ---

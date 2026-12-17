@@ -63,7 +63,7 @@ function providerOf(providerId: string | undefined): Cfg | undefined {
 
 function headersFor({ id, cfg }: Cfg): Record<string, string> {
   const h: Record<string, string> = { ...(cfg.headers ?? {}) };
-  const key = cfg.apiKeyEnv ? loadKey(id, cfg.apiKeyEnv) : undefined;
+  const key = loadKey(id, cfg.apiKeyEnv); // custom providers have a stored key but no env var
   if (key && !Object.keys(h).some((k) => k.toLowerCase() === "authorization")) {
     h.authorization = `Bearer ${key}`;
   }

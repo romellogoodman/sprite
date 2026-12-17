@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Box, Text, useInput } from "ink";
 import { canonicalSpec, modelOptions, type ModelOption } from "../providers/index.js";
-import { listModels, liveProviders } from "../providers/discover.js";
+import { fetchModelList, pickerProviders } from "../providers/login.js";
 
 type Props = {
   current: string;
@@ -25,13 +25,15 @@ function load(current: string): { options: ModelOption[]; currentSpec: string; e
 
 export function ModelPicker({ current, onConfirm, onCancel }: Props) {
   const { options: base, currentSpec, error } = useMemo(() => load(current), [current]);
-  // Local servers with no configured model list (LM Studio, Ollama) are asked
-  // what they have right now. A server that isn't running contributes nothing.
+  // Providers with no configured model list (LM Studio, Ollama, OpenAI, custom
+  // servers you've logged in to) are asked what they have right now. A server
+  // that isn't reachable contributes nothing. OpenRouter is never listed:
+  // type `/model openrouter/<id>` (or /login) once and it's remembered.
   const [live, setLive] = useState<ModelOption[]>([]);
   useEffect(() => {
     let on = true;
-    for (const name of liveProviders()) {
-      void listModels(name).then((ids) => {
+    for (const { id: name, config } of pickerProviders()) {
+      void fetchModelList(name, config).then(({ ids }) => {
         if (!on || ids.length === 0) return;
         setLive((prev) => [
           ...prev.filter((o) => o.provider !== name),

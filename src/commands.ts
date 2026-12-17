@@ -16,7 +16,8 @@ export const BUILTIN_COMMANDS = [
   { name: "clear", desc: "reset the conversation" },
   { name: "compact", desc: "summarize and continue" },
   { name: "model", desc: "pick a model for this session" },
-  { name: "logout", desc: "forget the saved API key" },
+  { name: "login", desc: "log in to a provider and pick a model" },
+  { name: "logout", desc: "forget a saved API key (/logout [provider])" },
 ];
 
 const BUILTINS = new Set(BUILTIN_COMMANDS.map((c) => c.name));

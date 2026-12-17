@@ -42,7 +42,8 @@ TypeScript/Node (ESM), `@anthropic-ai/sdk` (Anthropic adapter only; the OpenAI-s
 - `src/models.ts` — Claude catalog (context window, max output, prices) for the picker and the `anthropic` preset
 - `src/print.ts` — `-p` one-shot mode, `--json` event stream (v1); exits 2 when a tool call was denied so a parent composing runs can tell "did the work" from "gave up"
 - `src/session.ts` — JSONL persistence under `~/.config/sprite/sessions/`, cross-session notes under `~/.config/sprite/notes/`, `--fork`
-- `src/config.ts` — per-provider keys (`config.json`), `providers.json` loading/validation/merge, per-project bash and write allowlists
+- `src/config.ts` — per-provider keys + saved default model (`config.json`), `providers.json` loading/validation/merge and writing (`saveProviderEntry`), per-project bash and write allowlists
+- `src/providers/login.ts` — non-UI half of `/login`: provider choices, credential check (`verifyCredential`), model lists (`fetchModelList`), `commitCredentials`/`commitModel`; tested against loopback servers
 - `src/providers/` — the adapter layer
   - `index.ts` — `parseSpec`, `resolveTarget`, `missingKey`, `modelOptions`; builds the `Target`
   - `presets.ts` — built-in provider presets (anthropic, openai, openrouter, lmstudio, ollama)
@@ -70,6 +71,7 @@ TypeScript/Node (ESM), `@anthropic-ai/sdk` (Anthropic adapter only; the OpenAI-s
   - `Markdown.tsx` — marked→Ink renderer for assistant text
   - `PromptInput.tsx` — input: cursor, history, bracketed paste
   - `Header.tsx` — frozen masthead, no live props. Rendered once as item 0 of the transcript `<Static>` so it prints at the top and scrolls away. Do NOT add live state here (context %, mode) — Ink would repaint it every turn and it'd walk down the page; live status belongs in `App.tsx` below the input
+  - `ProviderLogin.tsx` — `/login` state machine (provider → credentials → check → model); `CredentialPrompt.tsx` — masked key input shared with first-run `Login.tsx`
   - `BashConfirm.tsx`, `WriteConfirm.tsx`, `NoteConfirm.tsx`, `Login.tsx`, `ModelPicker.tsx`, `QuestionPrompt.tsx`, `PlanApproval.tsx`
 
 See README.md for user-facing flags and commands.

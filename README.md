@@ -21,6 +21,17 @@ This package is not deployed to npm — link it locally to make the `sprite` com
 
 sprite talks to Anthropic natively and to anything that speaks the OpenAI Chat Completions or Responses wire format. Supported: **Anthropic, OpenAI, OpenRouter, LM Studio, Ollama**. As of this release LM Studio is verified live; Anthropic, OpenAI (Responses), OpenRouter and Ollama are covered by recorded-response tests but haven't yet been run against the live services. Any other OpenAI-compatible server may work (add it in `providers.json`, below), but isn't promised.
 
+### `/login`
+
+`/login` is the one way to set a provider up from inside sprite:
+
+1. **Pick a provider**: the presets, anything in `providers.json`, or *Custom (OpenAI-compatible URL)…*. Each row says whether a key is already saved, set in the environment, or not needed.
+2. **Credentials**: hosted providers get a masked key prompt that names the env var (if it's already set, enter uses it). LM Studio and Ollama on localhost skip this. *Custom* asks for a name, a base URL (http or https), `chat` or `responses`, and an optional key. The provider is written to `~/.config/sprite/providers.json` (0600, merged with what's there); the key goes to `config.json`, never into `providers.json`.
+3. **Check**: one cheap request (`GET /models`; Anthropic's models endpoint) confirms the key. A rejected key shows an error with the key masked, and you can retry.
+4. **Model**: providers that can list models show a picker (Anthropic: the built-in catalog; OpenAI: `/models`, chat and reasoning models only; LM Studio/Ollama: what the server has now; a custom server: its `/models`). **OpenRouter**, and any custom server whose list fails, ask you to type the model id (e.g. `anthropic/claude-sonnet-5-5`).
+
+The session switches to that model, and it becomes the default for the next launch (`defaultModel` in `config.json`). Precedence: `--model` > `SPRITE_MODEL` > saved default > `claude-haiku-5-5`. A typed id is also saved on that provider's entry in `providers.json`, so `/model` lists it next time; providers with a server list are listed live in `/model` once they're logged in. `/logout` forgets the current model's provider key; `/logout <provider>` forgets another's.
+
 Pick a model with `provider/model`. A bare id means Anthropic.
 
 ```sh
@@ -203,7 +214,8 @@ sprite -p "build it" --no-sandbox                             # run bash without
 - `/clear` — reset the conversation
 - `/compact` — summarize the conversation so far and keep going with just the summary in context
 - `/model` — pick a model for the rest of the session (or `/model <id>` / `/model provider/model` to switch directly)
-- `/logout` — forget the saved key for the current model's provider
+- `/login` — log in to a provider and pick a model (see Providers and setup)
+- `/logout [provider]` — forget the saved key for the current model's provider, or the named one
 - `exit` — quit
 
 ## Custom commands
