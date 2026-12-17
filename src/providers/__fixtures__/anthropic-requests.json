@@ -1,7 +1,7 @@
 [
   {
     "model": "claude-opus-4-7",
-    "max_tokens": 16000,
+    "max_tokens": 32000,
     "thinking": {
       "type": "adaptive"
     },
@@ -259,7 +259,7 @@
   },
   {
     "model": "claude-opus-4-7",
-    "max_tokens": 16000,
+    "max_tokens": 32000,
     "thinking": {
       "type": "adaptive"
     },
@@ -558,7 +558,7 @@
   },
   {
     "model": "claude-opus-4-7",
-    "max_tokens": 16000,
+    "max_tokens": 32000,
     "thinking": {
       "type": "adaptive"
     },
@@ -875,7 +875,7 @@
   },
   {
     "model": "claude-opus-4-7",
-    "max_tokens": 16000,
+    "max_tokens": 32000,
     "thinking": {
       "type": "adaptive"
     },
@@ -1219,7 +1219,7 @@
   },
   {
     "model": "claude-haiku-4-5",
-    "max_tokens": 16000,
+    "max_tokens": 32000,
     "system": [
       {
         "type": "text",

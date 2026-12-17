@@ -15,6 +15,11 @@ import type {
   ToolDef,
 } from "../types.js";
 import type { Provider, StreamRequest, StreamEvent } from "./types.js";
+import { normalizeMessages } from "./normalize.js";
+
+// Anthropic tool_use ids: ^[a-zA-Z0-9_-]+$, at most 64 chars.
+const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+const MAX_ID_LENGTH = 64;
 import {
   AuthError,
   ContextOverflowError,
@@ -261,7 +266,9 @@ export function createAnthropicProvider(opts: {
     async stream(req: StreamRequest, onEvent: (e: StreamEvent) => void) {
       try {
         const tools = toAnthropicTools(req.tools);
-        const messages = toAnthropicMessages(req.messages);
+        const messages = toAnthropicMessages(
+          normalizeMessages(req.messages, { provider: "anthropic", model: req.model, idPattern: ID_PATTERN, maxIdLength: MAX_ID_LENGTH }),
+        );
         // Side calls (compaction, classifier) are one-offs: no thinking/effort
         // params, no cache breakpoints (a cache write would only add cost),
         // and no empty `tools` key.

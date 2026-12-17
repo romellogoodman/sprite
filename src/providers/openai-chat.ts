@@ -24,6 +24,11 @@ import { type Compat, detectCompat } from "./compat.js";
 import { readSse } from "./sse.js";
 import { ToolCallAssembler } from "./assemble.js";
 import { isOverflowMessage } from "./overflow.js";
+import { normalizeMessages } from "./normalize.js";
+
+// OpenAI caps tool-call ids at 40 chars; safe for every compat server.
+const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+const MAX_ID_LENGTH = 40;
 import { extractTextToolCalls } from "./toolcalls.js";
 
 export type ChatProviderOptions = {
@@ -256,7 +261,11 @@ export function createChatProvider(opts: ChatProviderOptions): Provider {
 
   return {
     id: opts.id,
-    async stream(req: StreamRequest, onEvent: (e: StreamEvent) => void): Promise<AssistantMessage> {
+    async stream(req0: StreamRequest, onEvent: (e: StreamEvent) => void): Promise<AssistantMessage> {
+      const req = {
+        ...req0,
+        messages: normalizeMessages(req0.messages, { provider: opts.id, model: req0.model, idPattern: ID_PATTERN, maxIdLength: MAX_ID_LENGTH }),
+      };
       const compat = detectCompat(opts.baseUrl, req.model, opts.compat);
       const body = buildBody(req, compat, { openai, sessionId: opts.sessionId });
       const headers: Record<string, string> = {
