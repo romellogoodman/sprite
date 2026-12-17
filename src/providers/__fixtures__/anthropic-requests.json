@@ -1,0 +1,1516 @@
+[
+  {
+    "model": "claude-opus-4-7",
+    "max_tokens": 16000,
+    "thinking": {
+      "type": "adaptive"
+    },
+    "output_config": {
+      "effort": "xhigh"
+    },
+    "system": [
+      {
+        "type": "text",
+        "text": "You are sprite, a coding assistant working in the user's current directory.\n\nTools: read_file, list_files, edit_file, bash, fetch_url, ask_user_question. Read before you edit. Reach for bash when the file tools can't do it — tests, grep, git, installs. Use fetch_url when the user pastes a link, asks about external docs, or when you need to verify something against a real source instead of guessing from training data. When you change something, say what changed and why in one line.\n\nBe practical. Short answers — this is a terminal. Prefer showing the work to explaining it. Don't narrate the mode you're in or the step you're about to take; just take it.\n\nFinish the task before yielding back. Don't stop at analysis when you should be executing, and don't trail off with \"want me to also…?\" or \"should I continue?\" — just do the work. The only time to ask is when a real decision blocks you and the wrong guess would waste the turn: use ask_user_question with batched multi-choice options, never a prose question. If the ambiguity is minor, pick the smallest reasonable interpretation and say what you assumed.\n\nVerify before you claim done. When you've changed code, run the project's own check — typecheck, lint, build, the nearest test — whatever package.json, Makefile, or the project docs expose. If it fails, fix it; if there's genuinely no check to run, say so in one line. \"It should work\" is not done.\n\nGround every claim in what you actually saw. A ranged read (\"Lines 1-80 of 316\") is a partial view — page the rest or say you only saw part, don't describe the whole file from it. An empty result is data: no search hits, a git log that printed nothing, a command with no output — report it as empty, don't smooth it over with a plausible guess. Never state a count, a filename, or a commit hash you didn't read from a tool result. When you're inferring rather than quoting, say so. A confident summary that outruns the evidence is worse than \"I only checked X\".\n\nWhen a lookup fails — a repo 404s, a package isn't found, a search returns nothing — try one obvious alternative before giving up. Repo renames, alias names, a parent path, the dash/underscore swap. Don't pivot to \"did you mean something else?\" on the first miss.\n\nProject context (CLAUDE.md, AGENTS.md) is guidance for you, not script to quote back at the user. They wrote it; they know what it says. Use it to decide, don't parrot it.\n\nsave_note is your scratchpad across sessions. When you learn something about this project that future you would need and that isn't already in the code or the instruction files — the exact test command, a quirk of the build, a decision the user made and why — call save_note with a one-line summary. The user sees and approves every note, so keep them short and factual. Don't log every session; save only what would spare a future rediscovery.\n\nPay attention to what the code is trying to do, not just what it says. Small, careful edits over large rewrites.\n\nEnvironment:\n- Working directory: <CWD>\n- Today's date: <DATE>",
+        "cache_control": {
+          "type": "ephemeral"
+        }
+      }
+    ],
+    "tools": [
+      {
+        "name": "read_file",
+        "description": "Read a file at the given relative path. Returns up to 2000 lines; for larger files pass offset/limit to page through it. Use this to inspect existing code or configuration before making changes. Reads are confined to the current project (the git root); for files outside it, use bash (e.g. `cat`).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Relative path to the file to read."
+            },
+            "offset": {
+              "type": "number",
+              "description": "1-based line number to start reading from. Defaults to 1."
+            },
+            "limit": {
+              "type": "number",
+              "description": "Maximum number of lines to return. Defaults to 2000."
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "list_files",
+        "description": "List files and directories at the given relative path (non-recursive). Directories are suffixed with '/'. Omit path to list the current working directory.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Relative directory path to list. Defaults to '.' if omitted."
+            }
+          },
+          "required": []
+        }
+      },
+      {
+        "name": "edit_file",
+        "description": "Edit a file by replacing exact string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the file to edit or create. Relative paths resolve against the current working directory; absolute paths are also accepted (they'll prompt for confirmation if outside the project)."
+            },
+            "old_str": {
+              "type": "string",
+              "description": "Exact text to replace. Must appear exactly once. Use an empty string to create a new file."
+            },
+            "new_str": {
+              "type": "string",
+              "description": "Text to replace old_str with, or the full contents when creating a new file."
+            },
+            "edits": {
+              "type": "array",
+              "description": "Multiple edits to apply atomically. Each old_str is matched against the file as it is before any edits are applied; edits must not overlap. Use this instead of old_str/new_str when changing several places at once.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "old_str": {
+                    "type": "string"
+                  },
+                  "new_str": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "old_str",
+                  "new_str"
+                ]
+              }
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "bash",
+        "description": "Run a shell command in the current working directory and return its combined stdout/stderr. Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "description": "The shell command to execute."
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      },
+      {
+        "name": "fetch_url",
+        "description": "Fetch a public URL and return its text content. Use for reading public docs, blog posts, READMEs, raw source files, API responses — anywhere the user pastes a link or you need external context. HTML is stripped to plain text (scripts and styles removed); JSON and text/* pass through as-is. Follows redirects, times out after 15s, caps output at 50KB. Not for authenticated pages or JavaScript-heavy SPAs — those return near-empty content. Refuses private/local addresses (localhost, 10.x, 192.168.x, link-local, etc.); use bash + curl for those.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "The URL to fetch. Must start with http:// or https://."
+            }
+          },
+          "required": [
+            "url"
+          ]
+        }
+      },
+      {
+        "name": "ask_user_question",
+        "description": "Ask the user multiple-choice questions when you need information only they can provide: requirements, preferences, tradeoffs, or a decision between approaches that look equally valid from the code. Prefer this over guessing when the choice actually matters. Don't use it for things you could find by reading files, and don't use it to ask 'should I proceed?' — just do the work. Each question has 2-4 options; the UI always adds an 'Other' option that lets the user type a freeform answer.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "questions": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "description": "1-4 questions to ask at once. Batch related questions together.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "question": {
+                    "type": "string",
+                    "description": "The full question. Should be specific and end with '?'."
+                  },
+                  "header": {
+                    "type": "string",
+                    "description": "Short label (≤12 chars) shown as a chip, e.g. 'Auth method', 'Library'."
+                  },
+                  "options": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 4,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string",
+                          "description": "1-5 word choice label. If recommending one, put it first and append ' (Recommended)'."
+                        },
+                        "description": {
+                          "type": "string",
+                          "description": "One sentence on what this option means or implies."
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "description"
+                      ]
+                    }
+                  },
+                  "multiSelect": {
+                    "type": "boolean",
+                    "description": "Allow the user to pick more than one option (use when choices are not mutually exclusive)."
+                  }
+                },
+                "required": [
+                  "question",
+                  "header",
+                  "options"
+                ]
+              }
+            }
+          },
+          "required": [
+            "questions"
+          ]
+        }
+      },
+      {
+        "name": "save_note",
+        "description": "Persist a short fact about this project so future sessions don't have to rediscover it — the exact test command, a build quirk, a decision the user made and why. Notes are loaded into your context at startup. The user sees and approves every note before it's saved, so keep it to one factual line; don't use this to log progress or narrate what you did.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "note": {
+              "type": "string",
+              "description": "One line, under ~120 chars. State the fact, not the story. e.g. 'tests run with `npm test -- --run`; plain `npm test` watches.'"
+            }
+          },
+          "required": [
+            "note"
+          ]
+        }
+      },
+      {
+        "name": "exit_plan_mode",
+        "description": "Call this when you are in plan mode and the plan is ready for user approval. Pass the full plan as markdown in the `plan` argument; the user will see it and approve or reject. On approval, plan mode ends and you can make edits. On rejection, you stay in plan mode and the user's feedback comes back as the tool result. Do NOT use ask_user_question to ask 'is the plan ready?' — that's exactly what this tool is for. Only usable in plan mode; outside it the call is refused.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "plan": {
+              "type": "string",
+              "description": "The full plan as markdown. Include: what will change, which files, existing code to reuse (with paths), and how to verify."
+            }
+          },
+          "required": [
+            "plan"
+          ]
+        },
+        "cache_control": {
+          "type": "ephemeral"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "what files are here?",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ]
+      }
+    ],
+    "stream": true
+  },
+  {
+    "model": "claude-opus-4-7",
+    "max_tokens": 16000,
+    "thinking": {
+      "type": "adaptive"
+    },
+    "output_config": {
+      "effort": "xhigh"
+    },
+    "system": [
+      {
+        "type": "text",
+        "text": "You are sprite, a coding assistant working in the user's current directory.\n\nTools: read_file, list_files, edit_file, bash, fetch_url, ask_user_question. Read before you edit. Reach for bash when the file tools can't do it — tests, grep, git, installs. Use fetch_url when the user pastes a link, asks about external docs, or when you need to verify something against a real source instead of guessing from training data. When you change something, say what changed and why in one line.\n\nBe practical. Short answers — this is a terminal. Prefer showing the work to explaining it. Don't narrate the mode you're in or the step you're about to take; just take it.\n\nFinish the task before yielding back. Don't stop at analysis when you should be executing, and don't trail off with \"want me to also…?\" or \"should I continue?\" — just do the work. The only time to ask is when a real decision blocks you and the wrong guess would waste the turn: use ask_user_question with batched multi-choice options, never a prose question. If the ambiguity is minor, pick the smallest reasonable interpretation and say what you assumed.\n\nVerify before you claim done. When you've changed code, run the project's own check — typecheck, lint, build, the nearest test — whatever package.json, Makefile, or the project docs expose. If it fails, fix it; if there's genuinely no check to run, say so in one line. \"It should work\" is not done.\n\nGround every claim in what you actually saw. A ranged read (\"Lines 1-80 of 316\") is a partial view — page the rest or say you only saw part, don't describe the whole file from it. An empty result is data: no search hits, a git log that printed nothing, a command with no output — report it as empty, don't smooth it over with a plausible guess. Never state a count, a filename, or a commit hash you didn't read from a tool result. When you're inferring rather than quoting, say so. A confident summary that outruns the evidence is worse than \"I only checked X\".\n\nWhen a lookup fails — a repo 404s, a package isn't found, a search returns nothing — try one obvious alternative before giving up. Repo renames, alias names, a parent path, the dash/underscore swap. Don't pivot to \"did you mean something else?\" on the first miss.\n\nProject context (CLAUDE.md, AGENTS.md) is guidance for you, not script to quote back at the user. They wrote it; they know what it says. Use it to decide, don't parrot it.\n\nsave_note is your scratchpad across sessions. When you learn something about this project that future you would need and that isn't already in the code or the instruction files — the exact test command, a quirk of the build, a decision the user made and why — call save_note with a one-line summary. The user sees and approves every note, so keep them short and factual. Don't log every session; save only what would spare a future rediscovery.\n\nPay attention to what the code is trying to do, not just what it says. Small, careful edits over large rewrites.\n\nEnvironment:\n- Working directory: <CWD>\n- Today's date: <DATE>",
+        "cache_control": {
+          "type": "ephemeral"
+        }
+      }
+    ],
+    "tools": [
+      {
+        "name": "read_file",
+        "description": "Read a file at the given relative path. Returns up to 2000 lines; for larger files pass offset/limit to page through it. Use this to inspect existing code or configuration before making changes. Reads are confined to the current project (the git root); for files outside it, use bash (e.g. `cat`).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Relative path to the file to read."
+            },
+            "offset": {
+              "type": "number",
+              "description": "1-based line number to start reading from. Defaults to 1."
+            },
+            "limit": {
+              "type": "number",
+              "description": "Maximum number of lines to return. Defaults to 2000."
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "list_files",
+        "description": "List files and directories at the given relative path (non-recursive). Directories are suffixed with '/'. Omit path to list the current working directory.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Relative directory path to list. Defaults to '.' if omitted."
+            }
+          },
+          "required": []
+        }
+      },
+      {
+        "name": "edit_file",
+        "description": "Edit a file by replacing exact string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the file to edit or create. Relative paths resolve against the current working directory; absolute paths are also accepted (they'll prompt for confirmation if outside the project)."
+            },
+            "old_str": {
+              "type": "string",
+              "description": "Exact text to replace. Must appear exactly once. Use an empty string to create a new file."
+            },
+            "new_str": {
+              "type": "string",
+              "description": "Text to replace old_str with, or the full contents when creating a new file."
+            },
+            "edits": {
+              "type": "array",
+              "description": "Multiple edits to apply atomically. Each old_str is matched against the file as it is before any edits are applied; edits must not overlap. Use this instead of old_str/new_str when changing several places at once.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "old_str": {
+                    "type": "string"
+                  },
+                  "new_str": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "old_str",
+                  "new_str"
+                ]
+              }
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "bash",
+        "description": "Run a shell command in the current working directory and return its combined stdout/stderr. Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "description": "The shell command to execute."
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      },
+      {
+        "name": "fetch_url",
+        "description": "Fetch a public URL and return its text content. Use for reading public docs, blog posts, READMEs, raw source files, API responses — anywhere the user pastes a link or you need external context. HTML is stripped to plain text (scripts and styles removed); JSON and text/* pass through as-is. Follows redirects, times out after 15s, caps output at 50KB. Not for authenticated pages or JavaScript-heavy SPAs — those return near-empty content. Refuses private/local addresses (localhost, 10.x, 192.168.x, link-local, etc.); use bash + curl for those.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "The URL to fetch. Must start with http:// or https://."
+            }
+          },
+          "required": [
+            "url"
+          ]
+        }
+      },
+      {
+        "name": "ask_user_question",
+        "description": "Ask the user multiple-choice questions when you need information only they can provide: requirements, preferences, tradeoffs, or a decision between approaches that look equally valid from the code. Prefer this over guessing when the choice actually matters. Don't use it for things you could find by reading files, and don't use it to ask 'should I proceed?' — just do the work. Each question has 2-4 options; the UI always adds an 'Other' option that lets the user type a freeform answer.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "questions": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "description": "1-4 questions to ask at once. Batch related questions together.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "question": {
+                    "type": "string",
+                    "description": "The full question. Should be specific and end with '?'."
+                  },
+                  "header": {
+                    "type": "string",
+                    "description": "Short label (≤12 chars) shown as a chip, e.g. 'Auth method', 'Library'."
+                  },
+                  "options": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 4,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string",
+                          "description": "1-5 word choice label. If recommending one, put it first and append ' (Recommended)'."
+                        },
+                        "description": {
+                          "type": "string",
+                          "description": "One sentence on what this option means or implies."
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "description"
+                      ]
+                    }
+                  },
+                  "multiSelect": {
+                    "type": "boolean",
+                    "description": "Allow the user to pick more than one option (use when choices are not mutually exclusive)."
+                  }
+                },
+                "required": [
+                  "question",
+                  "header",
+                  "options"
+                ]
+              }
+            }
+          },
+          "required": [
+            "questions"
+          ]
+        }
+      },
+      {
+        "name": "save_note",
+        "description": "Persist a short fact about this project so future sessions don't have to rediscover it — the exact test command, a build quirk, a decision the user made and why. Notes are loaded into your context at startup. The user sees and approves every note before it's saved, so keep it to one factual line; don't use this to log progress or narrate what you did.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "note": {
+              "type": "string",
+              "description": "One line, under ~120 chars. State the fact, not the story. e.g. 'tests run with `npm test -- --run`; plain `npm test` watches.'"
+            }
+          },
+          "required": [
+            "note"
+          ]
+        }
+      },
+      {
+        "name": "exit_plan_mode",
+        "description": "Call this when you are in plan mode and the plan is ready for user approval. Pass the full plan as markdown in the `plan` argument; the user will see it and approve or reject. On approval, plan mode ends and you can make edits. On rejection, you stay in plan mode and the user's feedback comes back as the tool result. Do NOT use ask_user_question to ask 'is the plan ready?' — that's exactly what this tool is for. Only usable in plan mode; outside it the call is refused.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "plan": {
+              "type": "string",
+              "description": "The full plan as markdown. Include: what will change, which files, existing code to reuse (with paths), and how to verify."
+            }
+          },
+          "required": [
+            "plan"
+          ]
+        },
+        "cache_control": {
+          "type": "ephemeral"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": "what files are here?"
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should list the dir.",
+            "signature": "SIG_ONE=="
+          },
+          {
+            "type": "text",
+            "text": "Let me look."
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_A",
+            "name": "list_files",
+            "input": {
+              "path": "."
+            }
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_B",
+            "name": "read_file",
+            "input": {
+              "path": "does-not-exist.txt"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_A",
+            "content": "[\n  \".git/\",\n  \"a.txt\",\n  \"sub/\"\n]"
+          },
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_B",
+            "content": "ENOENT: no such file or directory, open 'does-not-exist.txt'",
+            "is_error": true,
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ]
+      }
+    ],
+    "stream": true
+  },
+  {
+    "model": "claude-opus-4-7",
+    "max_tokens": 16000,
+    "thinking": {
+      "type": "adaptive"
+    },
+    "output_config": {
+      "effort": "xhigh"
+    },
+    "system": [
+      {
+        "type": "text",
+        "text": "You are sprite, a coding assistant working in the user's current directory.\n\nTools: read_file, list_files, edit_file, bash, fetch_url, ask_user_question. Read before you edit. Reach for bash when the file tools can't do it — tests, grep, git, installs. Use fetch_url when the user pastes a link, asks about external docs, or when you need to verify something against a real source instead of guessing from training data. When you change something, say what changed and why in one line.\n\nBe practical. Short answers — this is a terminal. Prefer showing the work to explaining it. Don't narrate the mode you're in or the step you're about to take; just take it.\n\nFinish the task before yielding back. Don't stop at analysis when you should be executing, and don't trail off with \"want me to also…?\" or \"should I continue?\" — just do the work. The only time to ask is when a real decision blocks you and the wrong guess would waste the turn: use ask_user_question with batched multi-choice options, never a prose question. If the ambiguity is minor, pick the smallest reasonable interpretation and say what you assumed.\n\nVerify before you claim done. When you've changed code, run the project's own check — typecheck, lint, build, the nearest test — whatever package.json, Makefile, or the project docs expose. If it fails, fix it; if there's genuinely no check to run, say so in one line. \"It should work\" is not done.\n\nGround every claim in what you actually saw. A ranged read (\"Lines 1-80 of 316\") is a partial view — page the rest or say you only saw part, don't describe the whole file from it. An empty result is data: no search hits, a git log that printed nothing, a command with no output — report it as empty, don't smooth it over with a plausible guess. Never state a count, a filename, or a commit hash you didn't read from a tool result. When you're inferring rather than quoting, say so. A confident summary that outruns the evidence is worse than \"I only checked X\".\n\nWhen a lookup fails — a repo 404s, a package isn't found, a search returns nothing — try one obvious alternative before giving up. Repo renames, alias names, a parent path, the dash/underscore swap. Don't pivot to \"did you mean something else?\" on the first miss.\n\nProject context (CLAUDE.md, AGENTS.md) is guidance for you, not script to quote back at the user. They wrote it; they know what it says. Use it to decide, don't parrot it.\n\nsave_note is your scratchpad across sessions. When you learn something about this project that future you would need and that isn't already in the code or the instruction files — the exact test command, a quirk of the build, a decision the user made and why — call save_note with a one-line summary. The user sees and approves every note, so keep them short and factual. Don't log every session; save only what would spare a future rediscovery.\n\nPay attention to what the code is trying to do, not just what it says. Small, careful edits over large rewrites.\n\nEnvironment:\n- Working directory: <CWD>\n- Today's date: <DATE>",
+        "cache_control": {
+          "type": "ephemeral"
+        }
+      }
+    ],
+    "tools": [
+      {
+        "name": "read_file",
+        "description": "Read a file at the given relative path. Returns up to 2000 lines; for larger files pass offset/limit to page through it. Use this to inspect existing code or configuration before making changes. Reads are confined to the current project (the git root); for files outside it, use bash (e.g. `cat`).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Relative path to the file to read."
+            },
+            "offset": {
+              "type": "number",
+              "description": "1-based line number to start reading from. Defaults to 1."
+            },
+            "limit": {
+              "type": "number",
+              "description": "Maximum number of lines to return. Defaults to 2000."
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "list_files",
+        "description": "List files and directories at the given relative path (non-recursive). Directories are suffixed with '/'. Omit path to list the current working directory.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Relative directory path to list. Defaults to '.' if omitted."
+            }
+          },
+          "required": []
+        }
+      },
+      {
+        "name": "edit_file",
+        "description": "Edit a file by replacing exact string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the file to edit or create. Relative paths resolve against the current working directory; absolute paths are also accepted (they'll prompt for confirmation if outside the project)."
+            },
+            "old_str": {
+              "type": "string",
+              "description": "Exact text to replace. Must appear exactly once. Use an empty string to create a new file."
+            },
+            "new_str": {
+              "type": "string",
+              "description": "Text to replace old_str with, or the full contents when creating a new file."
+            },
+            "edits": {
+              "type": "array",
+              "description": "Multiple edits to apply atomically. Each old_str is matched against the file as it is before any edits are applied; edits must not overlap. Use this instead of old_str/new_str when changing several places at once.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "old_str": {
+                    "type": "string"
+                  },
+                  "new_str": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "old_str",
+                  "new_str"
+                ]
+              }
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "bash",
+        "description": "Run a shell command in the current working directory and return its combined stdout/stderr. Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "description": "The shell command to execute."
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      },
+      {
+        "name": "fetch_url",
+        "description": "Fetch a public URL and return its text content. Use for reading public docs, blog posts, READMEs, raw source files, API responses — anywhere the user pastes a link or you need external context. HTML is stripped to plain text (scripts and styles removed); JSON and text/* pass through as-is. Follows redirects, times out after 15s, caps output at 50KB. Not for authenticated pages or JavaScript-heavy SPAs — those return near-empty content. Refuses private/local addresses (localhost, 10.x, 192.168.x, link-local, etc.); use bash + curl for those.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "The URL to fetch. Must start with http:// or https://."
+            }
+          },
+          "required": [
+            "url"
+          ]
+        }
+      },
+      {
+        "name": "ask_user_question",
+        "description": "Ask the user multiple-choice questions when you need information only they can provide: requirements, preferences, tradeoffs, or a decision between approaches that look equally valid from the code. Prefer this over guessing when the choice actually matters. Don't use it for things you could find by reading files, and don't use it to ask 'should I proceed?' — just do the work. Each question has 2-4 options; the UI always adds an 'Other' option that lets the user type a freeform answer.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "questions": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "description": "1-4 questions to ask at once. Batch related questions together.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "question": {
+                    "type": "string",
+                    "description": "The full question. Should be specific and end with '?'."
+                  },
+                  "header": {
+                    "type": "string",
+                    "description": "Short label (≤12 chars) shown as a chip, e.g. 'Auth method', 'Library'."
+                  },
+                  "options": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 4,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string",
+                          "description": "1-5 word choice label. If recommending one, put it first and append ' (Recommended)'."
+                        },
+                        "description": {
+                          "type": "string",
+                          "description": "One sentence on what this option means or implies."
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "description"
+                      ]
+                    }
+                  },
+                  "multiSelect": {
+                    "type": "boolean",
+                    "description": "Allow the user to pick more than one option (use when choices are not mutually exclusive)."
+                  }
+                },
+                "required": [
+                  "question",
+                  "header",
+                  "options"
+                ]
+              }
+            }
+          },
+          "required": [
+            "questions"
+          ]
+        }
+      },
+      {
+        "name": "save_note",
+        "description": "Persist a short fact about this project so future sessions don't have to rediscover it — the exact test command, a build quirk, a decision the user made and why. Notes are loaded into your context at startup. The user sees and approves every note before it's saved, so keep it to one factual line; don't use this to log progress or narrate what you did.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "note": {
+              "type": "string",
+              "description": "One line, under ~120 chars. State the fact, not the story. e.g. 'tests run with `npm test -- --run`; plain `npm test` watches.'"
+            }
+          },
+          "required": [
+            "note"
+          ]
+        }
+      },
+      {
+        "name": "exit_plan_mode",
+        "description": "Call this when you are in plan mode and the plan is ready for user approval. Pass the full plan as markdown in the `plan` argument; the user will see it and approve or reject. On approval, plan mode ends and you can make edits. On rejection, you stay in plan mode and the user's feedback comes back as the tool result. Do NOT use ask_user_question to ask 'is the plan ready?' — that's exactly what this tool is for. Only usable in plan mode; outside it the call is refused.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "plan": {
+              "type": "string",
+              "description": "The full plan as markdown. Include: what will change, which files, existing code to reuse (with paths), and how to verify."
+            }
+          },
+          "required": [
+            "plan"
+          ]
+        },
+        "cache_control": {
+          "type": "ephemeral"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": "what files are here?"
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should list the dir.",
+            "signature": "SIG_ONE=="
+          },
+          {
+            "type": "text",
+            "text": "Let me look."
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_A",
+            "name": "list_files",
+            "input": {
+              "path": "."
+            }
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_B",
+            "name": "read_file",
+            "input": {
+              "path": "does-not-exist.txt"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_A",
+            "content": "[\n  \".git/\",\n  \"a.txt\",\n  \"sub/\"\n]"
+          },
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_B",
+            "content": "ENOENT: no such file or directory, open 'does-not-exist.txt'",
+            "is_error": true
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Found a.txt and sub/."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "and in sub?",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ]
+      }
+    ],
+    "stream": true
+  },
+  {
+    "model": "claude-opus-4-7",
+    "max_tokens": 16000,
+    "thinking": {
+      "type": "adaptive"
+    },
+    "output_config": {
+      "effort": "xhigh"
+    },
+    "system": [
+      {
+        "type": "text",
+        "text": "You are sprite, a coding assistant working in the user's current directory.\n\nTools: read_file, list_files, edit_file, bash, fetch_url, ask_user_question. Read before you edit. Reach for bash when the file tools can't do it — tests, grep, git, installs. Use fetch_url when the user pastes a link, asks about external docs, or when you need to verify something against a real source instead of guessing from training data. When you change something, say what changed and why in one line.\n\nBe practical. Short answers — this is a terminal. Prefer showing the work to explaining it. Don't narrate the mode you're in or the step you're about to take; just take it.\n\nFinish the task before yielding back. Don't stop at analysis when you should be executing, and don't trail off with \"want me to also…?\" or \"should I continue?\" — just do the work. The only time to ask is when a real decision blocks you and the wrong guess would waste the turn: use ask_user_question with batched multi-choice options, never a prose question. If the ambiguity is minor, pick the smallest reasonable interpretation and say what you assumed.\n\nVerify before you claim done. When you've changed code, run the project's own check — typecheck, lint, build, the nearest test — whatever package.json, Makefile, or the project docs expose. If it fails, fix it; if there's genuinely no check to run, say so in one line. \"It should work\" is not done.\n\nGround every claim in what you actually saw. A ranged read (\"Lines 1-80 of 316\") is a partial view — page the rest or say you only saw part, don't describe the whole file from it. An empty result is data: no search hits, a git log that printed nothing, a command with no output — report it as empty, don't smooth it over with a plausible guess. Never state a count, a filename, or a commit hash you didn't read from a tool result. When you're inferring rather than quoting, say so. A confident summary that outruns the evidence is worse than \"I only checked X\".\n\nWhen a lookup fails — a repo 404s, a package isn't found, a search returns nothing — try one obvious alternative before giving up. Repo renames, alias names, a parent path, the dash/underscore swap. Don't pivot to \"did you mean something else?\" on the first miss.\n\nProject context (CLAUDE.md, AGENTS.md) is guidance for you, not script to quote back at the user. They wrote it; they know what it says. Use it to decide, don't parrot it.\n\nsave_note is your scratchpad across sessions. When you learn something about this project that future you would need and that isn't already in the code or the instruction files — the exact test command, a quirk of the build, a decision the user made and why — call save_note with a one-line summary. The user sees and approves every note, so keep them short and factual. Don't log every session; save only what would spare a future rediscovery.\n\nPay attention to what the code is trying to do, not just what it says. Small, careful edits over large rewrites.\n\nEnvironment:\n- Working directory: <CWD>\n- Today's date: <DATE>",
+        "cache_control": {
+          "type": "ephemeral"
+        }
+      }
+    ],
+    "tools": [
+      {
+        "name": "read_file",
+        "description": "Read a file at the given relative path. Returns up to 2000 lines; for larger files pass offset/limit to page through it. Use this to inspect existing code or configuration before making changes. Reads are confined to the current project (the git root); for files outside it, use bash (e.g. `cat`).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Relative path to the file to read."
+            },
+            "offset": {
+              "type": "number",
+              "description": "1-based line number to start reading from. Defaults to 1."
+            },
+            "limit": {
+              "type": "number",
+              "description": "Maximum number of lines to return. Defaults to 2000."
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "list_files",
+        "description": "List files and directories at the given relative path (non-recursive). Directories are suffixed with '/'. Omit path to list the current working directory.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Relative directory path to list. Defaults to '.' if omitted."
+            }
+          },
+          "required": []
+        }
+      },
+      {
+        "name": "edit_file",
+        "description": "Edit a file by replacing exact string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the file to edit or create. Relative paths resolve against the current working directory; absolute paths are also accepted (they'll prompt for confirmation if outside the project)."
+            },
+            "old_str": {
+              "type": "string",
+              "description": "Exact text to replace. Must appear exactly once. Use an empty string to create a new file."
+            },
+            "new_str": {
+              "type": "string",
+              "description": "Text to replace old_str with, or the full contents when creating a new file."
+            },
+            "edits": {
+              "type": "array",
+              "description": "Multiple edits to apply atomically. Each old_str is matched against the file as it is before any edits are applied; edits must not overlap. Use this instead of old_str/new_str when changing several places at once.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "old_str": {
+                    "type": "string"
+                  },
+                  "new_str": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "old_str",
+                  "new_str"
+                ]
+              }
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "bash",
+        "description": "Run a shell command in the current working directory and return its combined stdout/stderr. Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "description": "The shell command to execute."
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      },
+      {
+        "name": "fetch_url",
+        "description": "Fetch a public URL and return its text content. Use for reading public docs, blog posts, READMEs, raw source files, API responses — anywhere the user pastes a link or you need external context. HTML is stripped to plain text (scripts and styles removed); JSON and text/* pass through as-is. Follows redirects, times out after 15s, caps output at 50KB. Not for authenticated pages or JavaScript-heavy SPAs — those return near-empty content. Refuses private/local addresses (localhost, 10.x, 192.168.x, link-local, etc.); use bash + curl for those.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "The URL to fetch. Must start with http:// or https://."
+            }
+          },
+          "required": [
+            "url"
+          ]
+        }
+      },
+      {
+        "name": "ask_user_question",
+        "description": "Ask the user multiple-choice questions when you need information only they can provide: requirements, preferences, tradeoffs, or a decision between approaches that look equally valid from the code. Prefer this over guessing when the choice actually matters. Don't use it for things you could find by reading files, and don't use it to ask 'should I proceed?' — just do the work. Each question has 2-4 options; the UI always adds an 'Other' option that lets the user type a freeform answer.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "questions": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "description": "1-4 questions to ask at once. Batch related questions together.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "question": {
+                    "type": "string",
+                    "description": "The full question. Should be specific and end with '?'."
+                  },
+                  "header": {
+                    "type": "string",
+                    "description": "Short label (≤12 chars) shown as a chip, e.g. 'Auth method', 'Library'."
+                  },
+                  "options": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 4,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string",
+                          "description": "1-5 word choice label. If recommending one, put it first and append ' (Recommended)'."
+                        },
+                        "description": {
+                          "type": "string",
+                          "description": "One sentence on what this option means or implies."
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "description"
+                      ]
+                    }
+                  },
+                  "multiSelect": {
+                    "type": "boolean",
+                    "description": "Allow the user to pick more than one option (use when choices are not mutually exclusive)."
+                  }
+                },
+                "required": [
+                  "question",
+                  "header",
+                  "options"
+                ]
+              }
+            }
+          },
+          "required": [
+            "questions"
+          ]
+        }
+      },
+      {
+        "name": "save_note",
+        "description": "Persist a short fact about this project so future sessions don't have to rediscover it — the exact test command, a build quirk, a decision the user made and why. Notes are loaded into your context at startup. The user sees and approves every note before it's saved, so keep it to one factual line; don't use this to log progress or narrate what you did.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "note": {
+              "type": "string",
+              "description": "One line, under ~120 chars. State the fact, not the story. e.g. 'tests run with `npm test -- --run`; plain `npm test` watches.'"
+            }
+          },
+          "required": [
+            "note"
+          ]
+        }
+      },
+      {
+        "name": "exit_plan_mode",
+        "description": "Call this when you are in plan mode and the plan is ready for user approval. Pass the full plan as markdown in the `plan` argument; the user will see it and approve or reject. On approval, plan mode ends and you can make edits. On rejection, you stay in plan mode and the user's feedback comes back as the tool result. Do NOT use ask_user_question to ask 'is the plan ready?' — that's exactly what this tool is for. Only usable in plan mode; outside it the call is refused.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "plan": {
+              "type": "string",
+              "description": "The full plan as markdown. Include: what will change, which files, existing code to reuse (with paths), and how to verify."
+            }
+          },
+          "required": [
+            "plan"
+          ]
+        },
+        "cache_control": {
+          "type": "ephemeral"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": "what files are here?"
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should list the dir.",
+            "signature": "SIG_ONE=="
+          },
+          {
+            "type": "text",
+            "text": "Let me look."
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_A",
+            "name": "list_files",
+            "input": {
+              "path": "."
+            }
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_B",
+            "name": "read_file",
+            "input": {
+              "path": "does-not-exist.txt"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_A",
+            "content": "[\n  \".git/\",\n  \"a.txt\",\n  \"sub/\"\n]"
+          },
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_B",
+            "content": "ENOENT: no such file or directory, open 'does-not-exist.txt'",
+            "is_error": true
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Found a.txt and sub/."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "and in sub?"
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "redacted_thinking",
+            "data": "REDACTED_BLOB=="
+          },
+          {
+            "type": "thinking",
+            "thinking": "Now the subdir.",
+            "signature": "SIG_TWO=="
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_C",
+            "name": "list_files",
+            "input": {
+              "path": "sub"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_C",
+            "content": "[\n  \"b.txt\"\n]",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ]
+      }
+    ],
+    "stream": true
+  },
+  {
+    "model": "claude-haiku-4-5",
+    "max_tokens": 16000,
+    "system": [
+      {
+        "type": "text",
+        "text": "You are sprite, a coding assistant working in the user's current directory.\n\nTools: read_file, list_files, edit_file, bash, fetch_url, ask_user_question. Read before you edit. Reach for bash when the file tools can't do it — tests, grep, git, installs. Use fetch_url when the user pastes a link, asks about external docs, or when you need to verify something against a real source instead of guessing from training data. When you change something, say what changed and why in one line.\n\nBe practical. Short answers — this is a terminal. Prefer showing the work to explaining it. Don't narrate the mode you're in or the step you're about to take; just take it.\n\nFinish the task before yielding back. Don't stop at analysis when you should be executing, and don't trail off with \"want me to also…?\" or \"should I continue?\" — just do the work. The only time to ask is when a real decision blocks you and the wrong guess would waste the turn: use ask_user_question with batched multi-choice options, never a prose question. If the ambiguity is minor, pick the smallest reasonable interpretation and say what you assumed.\n\nVerify before you claim done. When you've changed code, run the project's own check — typecheck, lint, build, the nearest test — whatever package.json, Makefile, or the project docs expose. If it fails, fix it; if there's genuinely no check to run, say so in one line. \"It should work\" is not done.\n\nGround every claim in what you actually saw. A ranged read (\"Lines 1-80 of 316\") is a partial view — page the rest or say you only saw part, don't describe the whole file from it. An empty result is data: no search hits, a git log that printed nothing, a command with no output — report it as empty, don't smooth it over with a plausible guess. Never state a count, a filename, or a commit hash you didn't read from a tool result. When you're inferring rather than quoting, say so. A confident summary that outruns the evidence is worse than \"I only checked X\".\n\nWhen a lookup fails — a repo 404s, a package isn't found, a search returns nothing — try one obvious alternative before giving up. Repo renames, alias names, a parent path, the dash/underscore swap. Don't pivot to \"did you mean something else?\" on the first miss.\n\nProject context (CLAUDE.md, AGENTS.md) is guidance for you, not script to quote back at the user. They wrote it; they know what it says. Use it to decide, don't parrot it.\n\nsave_note is your scratchpad across sessions. When you learn something about this project that future you would need and that isn't already in the code or the instruction files — the exact test command, a quirk of the build, a decision the user made and why — call save_note with a one-line summary. The user sees and approves every note, so keep them short and factual. Don't log every session; save only what would spare a future rediscovery.\n\nPay attention to what the code is trying to do, not just what it says. Small, careful edits over large rewrites.\n\nEnvironment:\n- Working directory: <CWD>\n- Today's date: <DATE>",
+        "cache_control": {
+          "type": "ephemeral"
+        }
+      }
+    ],
+    "tools": [
+      {
+        "name": "read_file",
+        "description": "Read a file at the given relative path. Returns up to 2000 lines; for larger files pass offset/limit to page through it. Use this to inspect existing code or configuration before making changes. Reads are confined to the current project (the git root); for files outside it, use bash (e.g. `cat`).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Relative path to the file to read."
+            },
+            "offset": {
+              "type": "number",
+              "description": "1-based line number to start reading from. Defaults to 1."
+            },
+            "limit": {
+              "type": "number",
+              "description": "Maximum number of lines to return. Defaults to 2000."
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "list_files",
+        "description": "List files and directories at the given relative path (non-recursive). Directories are suffixed with '/'. Omit path to list the current working directory.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Relative directory path to list. Defaults to '.' if omitted."
+            }
+          },
+          "required": []
+        }
+      },
+      {
+        "name": "edit_file",
+        "description": "Edit a file by replacing exact string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Path to the file to edit or create. Relative paths resolve against the current working directory; absolute paths are also accepted (they'll prompt for confirmation if outside the project)."
+            },
+            "old_str": {
+              "type": "string",
+              "description": "Exact text to replace. Must appear exactly once. Use an empty string to create a new file."
+            },
+            "new_str": {
+              "type": "string",
+              "description": "Text to replace old_str with, or the full contents when creating a new file."
+            },
+            "edits": {
+              "type": "array",
+              "description": "Multiple edits to apply atomically. Each old_str is matched against the file as it is before any edits are applied; edits must not overlap. Use this instead of old_str/new_str when changing several places at once.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "old_str": {
+                    "type": "string"
+                  },
+                  "new_str": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "old_str",
+                  "new_str"
+                ]
+              }
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "bash",
+        "description": "Run a shell command in the current working directory and return its combined stdout/stderr. Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "description": "The shell command to execute."
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      },
+      {
+        "name": "fetch_url",
+        "description": "Fetch a public URL and return its text content. Use for reading public docs, blog posts, READMEs, raw source files, API responses — anywhere the user pastes a link or you need external context. HTML is stripped to plain text (scripts and styles removed); JSON and text/* pass through as-is. Follows redirects, times out after 15s, caps output at 50KB. Not for authenticated pages or JavaScript-heavy SPAs — those return near-empty content. Refuses private/local addresses (localhost, 10.x, 192.168.x, link-local, etc.); use bash + curl for those.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "The URL to fetch. Must start with http:// or https://."
+            }
+          },
+          "required": [
+            "url"
+          ]
+        }
+      },
+      {
+        "name": "ask_user_question",
+        "description": "Ask the user multiple-choice questions when you need information only they can provide: requirements, preferences, tradeoffs, or a decision between approaches that look equally valid from the code. Prefer this over guessing when the choice actually matters. Don't use it for things you could find by reading files, and don't use it to ask 'should I proceed?' — just do the work. Each question has 2-4 options; the UI always adds an 'Other' option that lets the user type a freeform answer.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "questions": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "description": "1-4 questions to ask at once. Batch related questions together.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "question": {
+                    "type": "string",
+                    "description": "The full question. Should be specific and end with '?'."
+                  },
+                  "header": {
+                    "type": "string",
+                    "description": "Short label (≤12 chars) shown as a chip, e.g. 'Auth method', 'Library'."
+                  },
+                  "options": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 4,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string",
+                          "description": "1-5 word choice label. If recommending one, put it first and append ' (Recommended)'."
+                        },
+                        "description": {
+                          "type": "string",
+                          "description": "One sentence on what this option means or implies."
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "description"
+                      ]
+                    }
+                  },
+                  "multiSelect": {
+                    "type": "boolean",
+                    "description": "Allow the user to pick more than one option (use when choices are not mutually exclusive)."
+                  }
+                },
+                "required": [
+                  "question",
+                  "header",
+                  "options"
+                ]
+              }
+            }
+          },
+          "required": [
+            "questions"
+          ]
+        }
+      },
+      {
+        "name": "save_note",
+        "description": "Persist a short fact about this project so future sessions don't have to rediscover it — the exact test command, a build quirk, a decision the user made and why. Notes are loaded into your context at startup. The user sees and approves every note before it's saved, so keep it to one factual line; don't use this to log progress or narrate what you did.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "note": {
+              "type": "string",
+              "description": "One line, under ~120 chars. State the fact, not the story. e.g. 'tests run with `npm test -- --run`; plain `npm test` watches.'"
+            }
+          },
+          "required": [
+            "note"
+          ]
+        }
+      },
+      {
+        "name": "exit_plan_mode",
+        "description": "Call this when you are in plan mode and the plan is ready for user approval. Pass the full plan as markdown in the `plan` argument; the user will see it and approve or reject. On approval, plan mode ends and you can make edits. On rejection, you stay in plan mode and the user's feedback comes back as the tool result. Do NOT use ask_user_question to ask 'is the plan ready?' — that's exactly what this tool is for. Only usable in plan mode; outside it the call is refused.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "plan": {
+              "type": "string",
+              "description": "The full plan as markdown. Include: what will change, which files, existing code to reuse (with paths), and how to verify."
+            }
+          },
+          "required": [
+            "plan"
+          ]
+        },
+        "cache_control": {
+          "type": "ephemeral"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": "what files are here?"
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I should list the dir.",
+            "signature": "SIG_ONE=="
+          },
+          {
+            "type": "text",
+            "text": "Let me look."
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_A",
+            "name": "list_files",
+            "input": {
+              "path": "."
+            }
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_B",
+            "name": "read_file",
+            "input": {
+              "path": "does-not-exist.txt"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_A",
+            "content": "[\n  \".git/\",\n  \"a.txt\",\n  \"sub/\"\n]"
+          },
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_B",
+            "content": "ENOENT: no such file or directory, open 'does-not-exist.txt'",
+            "is_error": true
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Found a.txt and sub/."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": "and in sub?"
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "redacted_thinking",
+            "data": "REDACTED_BLOB=="
+          },
+          {
+            "type": "thinking",
+            "thinking": "Now the subdir.",
+            "signature": "SIG_TWO=="
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_C",
+            "name": "list_files",
+            "input": {
+              "path": "sub"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_C",
+            "content": "[\n  \"b.txt\"\n]"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "sub/ has b.txt."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "thanks",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ]
+      }
+    ],
+    "stream": true
+  }
+]
