@@ -10,6 +10,7 @@ import {
   isListable,
   keySource,
   providerChoices,
+  suggestProviderName,
   verifyCredential,
   type CustomProvider,
 } from "../providers/login.js";
@@ -99,6 +100,14 @@ function Line({ label, hint, validate, initial = "", onSubmit }: { label: string
 
 const CUSTOM = "__custom__";
 
+function existingNames(): string[] {
+  try {
+    return Object.keys(loadProviders());
+  } catch {
+    return [];
+  }
+}
+
 export function ProviderLogin({
   onDone,
   onCancel,
@@ -164,7 +173,7 @@ export function ProviderLogin({
         <List
           items={items}
           onPick={(i) => {
-            if (i >= choices.length) return setStage({ s: "custom", step: "name", draft: {} });
+            if (i >= choices.length) return setStage({ s: "custom", step: "url", draft: {} });
             const c = choices[i];
             const loopback = c.status === "no key needed";
             if (loopback) void verifyAndContinue(c.id, c.config, undefined);
@@ -180,27 +189,26 @@ export function ProviderLogin({
     const go = (next: typeof step, d: Partial<CustomProvider>) => setStage({ s: "custom", step: next, draft: d });
     return (
       <Frame title="Custom provider">
-        {step === "name" && (
-          <Line
-            label="name"
-            hint="A short name; you'll pick models as <name>/<model>."
-            validate={(v) => {
-              const bad = validateProviderName(v);
-              if (bad) return bad;
-              try {
-                if (Object.hasOwn(loadProviders(), v)) return `"${v}" already exists; pick another name (or log in to it from the list)`;
-              } catch {}
-              return undefined;
-            }}
-            onSubmit={(v) => go("url", { ...draft, name: v })}
-          />
-        )}
         {step === "url" && (
           <Line
             label="base URL"
-            hint="e.g. http://localhost:8080/v1 (http or https; /models and /chat/completions live under it)"
+            hint="The server's OpenAI-compatible base, e.g. http://localhost:8080/v1 (/models and /chat/completions live under it)."
             validate={(v) => validateBaseUrl(v)}
-            onSubmit={(v) => go("type", { ...draft, baseUrl: v })}
+            onSubmit={(v) => go("name", { ...draft, baseUrl: v })}
+          />
+        )}
+        {step === "name" && (
+          <Line
+            label="name"
+            hint="A short name for it; you'll pick models as <name>/<model>. Enter keeps the suggestion."
+            initial={suggestProviderName(draft.baseUrl ?? "", existingNames())}
+            validate={(v) => {
+              const bad = validateProviderName(v);
+              if (bad) return bad;
+              if (existingNames().includes(v)) return `"${v}" already exists; pick another name (or log in to it from the list)`;
+              return undefined;
+            }}
+            onSubmit={(v) => go("type", { ...draft, name: v })}
           />
         )}
         {step === "type" && (

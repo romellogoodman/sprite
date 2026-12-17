@@ -184,6 +184,29 @@ export function pickerProviders(): { id: string; config: ProviderConfig }[] {
 }
 
 /** The spec to switch to for a model id on a provider (bare for Anthropic). */
+/**
+ * A provider name to offer for a custom base URL, so the user can just press
+ * Enter: `local4655` for a loopback server, else the most specific host label
+ * (`api.together.xyz` → `together`). Suffixed `-2`, `-3`, … past names in `taken`.
+ */
+export function suggestProviderName(baseUrl: string, taken: Iterable<string> = []): string {
+  let base = "custom";
+  try {
+    const u = new URL(baseUrl);
+    const host = u.hostname.replace(/^\[|\]$/g, "");
+    if (isLoopback(baseUrl)) base = `local${u.port || ""}`;
+    else {
+      const labels = host.split(".").filter((l) => l && !/^(api|www|v\d+)$/i.test(l));
+      const pick = labels.length > 1 ? labels[labels.length - 2] : labels[0];
+      if (pick && /^[a-z0-9]/i.test(pick)) base = pick.toLowerCase().replace(/[^a-z0-9._-]/g, "-");
+    }
+  } catch {}
+  const used = new Set(taken);
+  let name = base;
+  for (let n = 2; used.has(name); n++) name = `${base}-${n}`;
+  return name;
+}
+
 export function specFor(providerId: string, modelId: string): string {
   return providerId === "anthropic" ? modelId : `${providerId}/${modelId}`;
 }

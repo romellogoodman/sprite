@@ -219,3 +219,13 @@ describe("provider choices and the live picker set", () => {
     assert.ok(!live.includes("openrouter") && !live.includes("anthropic"));
   });
 });
+
+test("suggestProviderName: a name to offer for a custom base URL", async () => {
+  const { suggestProviderName } = await import("./login.js");
+  assert.equal(suggestProviderName("http://127.0.0.1:4655/v1"), "local4655");
+  assert.equal(suggestProviderName("http://localhost:8080/v1"), "local8080");
+  assert.equal(suggestProviderName("https://api.together.xyz/v1"), "together");
+  assert.equal(suggestProviderName("https://inference.example.co/v1"), "example");
+  assert.equal(suggestProviderName("http://127.0.0.1:4655/v1", ["local4655"]), "local4655-2");
+  assert.equal(suggestProviderName("not a url"), "custom");
+});
