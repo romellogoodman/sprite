@@ -244,7 +244,9 @@ export async function runTurn(
 
     messages.push(response);
 
-    if (response.stopReason === "stop" || toolCalls.length === 0) {
+    // Key on tool calls, not stopReason: some servers report "stop" with valid
+    // tool calls present, and those calls must still run (or be answered).
+    if (toolCalls.length === 0) {
       onEvent({
         type: "done",
         durationMs: Date.now() - started,
