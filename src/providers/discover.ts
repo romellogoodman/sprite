@@ -24,7 +24,13 @@ const OLLAMA_ASSUMED_CONTEXT = 4096;
 
 type Kind = "lmstudio" | "ollama" | "openrouter" | "llamacpp-or-unknown";
 
-type Found = { contextWindow?: number; maxOutput?: number; notice?: string };
+type Found = {
+  contextWindow?: number;
+  maxOutput?: number;
+  notice?: string;
+  /** Don't cache: the answer will change (e.g. an LM Studio model not loaded yet). */
+  retry?: boolean;
+};
 
 export function serverKind(providerId: string, baseUrl: string): Kind {
   let u: URL | undefined;
@@ -93,7 +99,10 @@ export function lmstudioFound(spec: string, model: string, json: any): Found {
   if (!m) return {};
   const inst = (m.loaded_instances ?? []).find((i: any) => i.id === model) ?? m.loaded_instances?.[0];
   const loaded = num(inst?.config?.context_length);
-  const contextWindow = loaded ?? num(m.max_context_length);
+  // Not loaded yet: max_context_length is the trained maximum, but a JIT load
+  // usually comes up much smaller. Report unknown and re-probe next turn, by
+  // which time the first request has loaded it.
+  const contextWindow = loaded;
   const problems: string[] = [];
   if (loaded !== undefined && loaded < MIN_USEFUL_CONTEXT) {
     problems.push(
@@ -104,7 +113,7 @@ export function lmstudioFound(spec: string, model: string, json: any): Found {
   if (m.capabilities?.trained_for_tool_use === false) {
     problems.push(`is not trained for tool use, so tool calls may be unreliable.`);
   }
-  return { contextWindow, notice: problems.length ? problems.map((x) => `${spec} ${x}`).join(" ") : undefined };
+  return { contextWindow, retry: loaded === undefined, notice: problems.length ? problems.map((x) => `${spec} ${x}`).join(" ") : undefined };
 }
 
 export function ollamaFound(spec: string, show: any, ps: any, model: string): Found {
@@ -193,6 +202,7 @@ export async function withDiscovery(target: Target, signal?: AbortSignal): Promi
       signal?.addEventListener("abort", () => res({}), { once: true });
     });
     const f = await Promise.race([pending, aborted]);
+    if (f.retry) cache.delete(key);
     return {
       ...target,
       contextWindow: f.contextWindow ?? target.contextWindow,

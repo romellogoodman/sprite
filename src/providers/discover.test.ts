@@ -52,7 +52,10 @@ test("lmstudio: loaded context wins, small context + no tool-use warn", () => {
   assert.match(f.notice!, /8K of context/);
   assert.match(f.notice!, /not trained for tool use/);
   const g = lmstudioFound("lmstudio/c", "c", json);
-  assert.equal(g.contextWindow, 262144);
+  // Not loaded: the trained max (262K) isn't what a JIT load will get, so
+  // report unknown and ask withDiscovery not to cache it.
+  assert.equal(g.contextWindow, undefined);
+  assert.equal(g.retry, true);
   assert.equal(g.notice, undefined);
   assert.deepEqual(lmstudioFound("x", "missing", json), {});
 });
