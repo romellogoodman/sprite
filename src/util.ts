@@ -1,8 +1,12 @@
+import { loadDefaultModel } from "./config.js";
+
 export const DEFAULT_MODEL = "claude-haiku-5-5";
 
 // Read lazily so --model (which sets the env var after module import) is seen.
+// Precedence: --model (sets SPRITE_MODEL) > SPRITE_MODEL > the default saved by
+// /login > the built-in default.
 export function model(): string {
-  return process.env.SPRITE_MODEL || DEFAULT_MODEL;
+  return process.env.SPRITE_MODEL || loadDefaultModel() || DEFAULT_MODEL;
 }
 
 /**

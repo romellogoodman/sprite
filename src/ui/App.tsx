@@ -30,7 +30,7 @@ import {
 } from "../tools.js";
 import { startSession, loadLastSession, type Session } from "../session.js";
 import { poem } from "../poem.js";
-import { saveKey, clearKey } from "../config.js";
+import { saveKey, clearKey, loadProviders } from "../config.js";
 import { PromptInput } from "./PromptInput.js";
 import { BRAND, PLAN_ACCENT, AUTO_ACCENT, WARN } from "./theme.js";
 import { Header } from "./Header.js";
@@ -40,6 +40,7 @@ import { WriteConfirm } from "./WriteConfirm.js";
 import { NoteConfirm } from "./NoteConfirm.js";
 import { ModelPicker } from "./ModelPicker.js";
 import { Login } from "./Login.js";
+import { ProviderLogin } from "./ProviderLogin.js";
 import { QuestionPrompt } from "./QuestionPrompt.js";
 import { PlanApproval } from "./PlanApproval.js";
 
@@ -153,6 +154,7 @@ export function App({
     setModeState(m);
   };
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
   // Re-render when the model changes so the header reflects it (model() reads
   // the env var, which React doesn't track on its own).
   const [modelTick, setModelTick] = useState(0);
@@ -221,7 +223,7 @@ export function App({
     // Shift+Tab cycles permission modes: default ↔ plan. Only while idle —
     // mid-turn mode flips still work at the tool layer (getMode() is live),
     // but the UX is confusing so we don't expose it here.
-    if (key.shift && key.tab && !busy && !modelPickerOpen) {
+    if (key.shift && key.tab && !busy && !modelPickerOpen && !loginOpen) {
       const cycle: PermissionMode[] = ["default", "plan", "auto"];
       const next =
         cycle[(cycle.indexOf(modeRef.current) + 1) % cycle.length]!;
@@ -231,7 +233,7 @@ export function App({
     // Esc during a turn always aborts. PromptInput's own esc handler also
     // runs, so any draft text is cleared at the same time. Picker's useInput
     // owns esc while it's open.
-    if (key.escape && busy && !modelPickerOpen) {
+    if (key.escape && busy && !modelPickerOpen && !loginOpen) {
       abortRef.current?.abort();
       setQueued(null);
       // If we were waiting on a confirmation, let the promise resolve so
@@ -517,15 +519,33 @@ export function App({
       return;
     }
 
-    if (text === "/logout") {
+    if (text === "/login") {
+      setLoginOpen(true);
+      return;
+    }
+
+    // /logout forgets the current model's provider key; /logout <provider> forgets that one's.
+    if (text === "/logout" || text.startsWith("/logout ")) {
+      const arg = text.slice(8).trim();
+      let current: string | undefined;
       try {
-        clearKey(parseSpec(model()).provider);
+        current = parseSpec(model()).provider;
       } catch {
         // unparseable spec: nothing to forget
       }
+      const target = arg || current;
+      if (arg && !Object.hasOwn(loadProviders(), arg)) {
+        push({ kind: "error", text: `Unknown provider "${arg}". Known: ${Object.keys(loadProviders()).join(", ")}.` });
+        return;
+      }
+      if (target) clearKey(target);
       setNeedKey(checkKey());
-      setLines([]);
-      setHistory([]);
+      if (target === current) {
+        setLines([]);
+        setHistory([]);
+      } else {
+        push({ kind: "assistant", text: `Forgot the saved key for ${target}.` });
+      }
       return;
     }
 
@@ -694,6 +714,15 @@ export function App({
             const { resolve } = pendingPlan;
             setPendingPlan(null);
             resolve(d);
+          }}
+        />
+      ) : loginOpen ? (
+        <ProviderLogin
+          onCancel={() => setLoginOpen(false)}
+          onDone={(spec, providerId) => {
+            setLoginOpen(false);
+            pickModel(spec);
+            push({ kind: "assistant", text: `Logged in to ${providerId}; ${spec} is now the default for new sessions.` });
           }}
         />
       ) : modelPickerOpen ? (
