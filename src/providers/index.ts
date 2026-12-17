@@ -28,6 +28,8 @@ export type Target = {
   /** Max output tokens the model accepts. */
   maxOutput?: number;
   cost?: Cost;
+  /** One-line warning to show the user once (e.g. "context window is only 4K"). Set by discovery. */
+  notice?: string;
 };
 
 /** A key is required but neither the env var nor config.json has one. */

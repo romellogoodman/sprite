@@ -62,6 +62,8 @@ export type AgentEvent =
   /** input = total prompt tokens (uncached + cacheRead + cacheWrite); the
    * breakdown is for cost display. */
   | { type: "usage"; input: number; output: number; cacheRead: number; cacheWrite: number }
+  /** A one-line warning for the user (small context window, etc.). */
+  | { type: "notice"; text: string }
   | { type: "compacted"; before: number; after: number; pct: number }
   | { type: "retry"; attempt: number; delayMs: number; reason: string }
   /** Fires after each tool round-trip with the messages so far. Save here so a
