@@ -13,23 +13,19 @@
  */
 import type { AssistantMessage, Message, StopReason, ThinkingBlock, ToolCallBlock } from "../types.js";
 import type { Provider, StreamEvent, StreamRequest } from "./types.js";
-import {
-  AuthError,
-  ContextOverflowError,
-  ProviderError,
-  RateLimitError,
-  TransientError,
-} from "./errors.js";
+import { ProviderError, TransientError } from "./errors.js";
 import { type Compat, detectCompat } from "./compat.js";
 import { readSse } from "./sse.js";
 import { ToolCallAssembler } from "./assemble.js";
-import { isOverflowMessage } from "./overflow.js";
 import { normalizeMessages } from "./normalize.js";
 
 // OpenAI caps tool-call ids at 40 chars; safe for every compat server.
 const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 const MAX_ID_LENGTH = 40;
+import { classify, errorText, maskSecrets } from "./http.js";
 import { extractTextToolCalls } from "./toolcalls.js";
+
+export { maskSecrets };
 
 export type ChatProviderOptions = {
   /** Configured provider name, stamped on AssistantMessage.provider. */
@@ -131,48 +127,6 @@ export function buildBody(
     body.prompt_cache_key = opts.sessionId;
   }
   return body;
-}
-
-// --- errors ----------------------------------------------------------------------
-
-export function maskSecrets(text: string, secrets: (string | undefined)[]): string {
-  let t = text;
-  for (const s of secrets) if (s && s.length >= 6) t = t.split(s).join("***");
-  t = t.replace(/\b(sk-|or-v1-|key-)[A-Za-z0-9_-]{8,}/g, "***").replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1***");
-  return t.length > 600 ? t.slice(0, 600) + "…" : t;
-}
-
-function retryAfterMs(h: Headers | undefined): number | undefined {
-  const v = h?.get("retry-after");
-  if (!v) return undefined;
-  const secs = Number(v);
-  if (Number.isFinite(secs)) return Math.max(0, secs * 1000);
-  const date = Date.parse(v);
-  return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
-}
-
-const QUOTA = /insufficient_quota|quota|billing|credit/i;
-
-function classify(status: number | undefined, message: string, headers?: Headers): ProviderError {
-  const o = { status };
-  if (status === 401 || status === 403) return new AuthError(message, o);
-  if (status !== 429 && isOverflowMessage(message)) return new ContextOverflowError(message, o);
-  if (status === 429) {
-    if (QUOTA.test(message)) return new ProviderError(message, o);
-    return new RateLimitError(message, { ...o, retryAfterMs: retryAfterMs(headers) });
-  }
-  if (status === undefined || status >= 500) return new TransientError(message, o);
-  return new ProviderError(message, o);
-}
-
-function errorText(raw: string): string {
-  try {
-    const j = JSON.parse(raw);
-    const e = j?.error ?? j;
-    const m = typeof e === "string" ? e : e?.message;
-    if (typeof m === "string" && m) return e?.code && typeof e.code === "string" ? `${m} (${e.code})` : m;
-  } catch {}
-  return raw;
 }
 
 // --- <think> splitting ---------------------------------------------------------

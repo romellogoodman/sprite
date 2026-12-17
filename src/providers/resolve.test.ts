@@ -187,9 +187,9 @@ describe("resolveTarget", () => {
     writeProviders({ providers: { remote: { type: "chat", baseUrl: "http://example.com/v1", apiKeyEnv: "MY_KEY" } } });
     assert.ok(missingKey("remote/m"));
   });
-  test("responses type is not available yet", () => {
+  test("responses type builds the Responses adapter", () => {
     process.env.OPENAI_API_KEY = "k";
-    assert.throws(() => resolveTarget("openai/gpt-x"), /Responses adapter isn't available yet/);
+    assert.equal(resolveTarget("openai/gpt-x").provider.id, "openai");
   });
   test("fills fields from the Claude catalog", () => {
     process.env.ANTHROPIC_API_KEY = "k";
