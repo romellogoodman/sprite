@@ -261,6 +261,9 @@ export async function runTurn(
       let output: string;
       let isError = false;
       try {
+        // The adapter couldn't parse these args (cut off by the output
+        // limit, or malformed): never run a guess, tell the model instead.
+        if (tc.argsError) throw new Error(`Tool call not run: ${tc.argsError}`);
         output = await executeTool(tc.name, tc.args, ctx, signal);
       } catch (err) {
         // Don't turn an abort into a tool error that gets fed back to the
