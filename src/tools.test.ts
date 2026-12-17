@@ -682,3 +682,32 @@ describe("bash — result footer, description, workdir", () => {
     assert.ok("description" in props && "workdir" in props);
   });
 });
+
+describe("bash — auto-mode classifier failures fall back to the prompt", () => {
+  // Isolate from the real ~/.config/sprite allowlist (it may allow `echo`).
+  let prevCfg: string | undefined;
+  before(() => {
+    prevCfg = process.env.SPRITE_CONFIG_DIR;
+    process.env.SPRITE_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "sprite-cfg-"));
+  });
+  after(() => {
+    if (prevCfg === undefined) delete process.env.SPRITE_CONFIG_DIR;
+    else process.env.SPRITE_CONFIG_DIR = prevCfg;
+  });
+  for (const [label, classify] of [
+    ["throws synchronously", () => { throw new Error("no key"); }],
+    ["rejects", async () => { throw new Error("boom"); }],
+  ] as const) {
+    test(`classifier that ${label} → confirmation prompt with a reason`, async () => {
+      const seen: Array<string | undefined> = [];
+      const c: ToolContext = {
+        ...headlessContext(),
+        getMode: () => "auto",
+        classifyBash: classify as ToolContext["classifyBash"],
+        confirmBash: async (_cmd, reason) => (seen.push(reason), "no"),
+      };
+      await assert.rejects(executeTool("bash", { command: "echo hi" }, c), /denied/);
+      assert.deepEqual(seen, ["classifier unavailable"]);
+    });
+  }
+});
