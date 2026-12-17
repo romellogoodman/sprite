@@ -19,7 +19,7 @@ This package is not deployed to npm — link it locally to make the `sprite` com
 
 ## Providers and setup
 
-sprite talks to Anthropic natively and to anything that speaks the OpenAI Chat Completions or Responses wire format. Supported and tested: **Anthropic, OpenAI, OpenRouter, LM Studio, Ollama**. Any other OpenAI-compatible server may work (add it in `providers.json`, below), but isn't promised.
+sprite talks to Anthropic natively and to anything that speaks the OpenAI Chat Completions or Responses wire format. Supported: **Anthropic, OpenAI, OpenRouter, LM Studio, Ollama**. As of this release LM Studio is verified live; Anthropic, OpenAI (Responses), OpenRouter and Ollama are covered by recorded-response tests but haven't yet been run against the live services. Any other OpenAI-compatible server may work (add it in `providers.json`, below), but isn't promised.
 
 Pick a model with `provider/model`. A bare id means Anthropic.
 
