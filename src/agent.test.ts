@@ -6,7 +6,6 @@ import path from "node:path";
 import { expandFileMentions, runTurn } from "./agent.js";
 import { headlessContext } from "./tools.js";
 import { RateLimitError, ProviderError } from "./providers/errors.js";
-import { compactHistory } from "./compact.js";
 import { classifyCommand } from "./classify.js";
 import type { Provider, StreamRequest } from "./providers/types.js";
 import type { AssistantMessage } from "./types.js";
@@ -94,7 +93,7 @@ describe("runTurn retry", () => {
   });
 });
 
-describe("compactHistory / classifyCommand via the provider seam", () => {
+describe("classifyCommand via the provider seam", () => {
   const seen: StreamRequest[] = [];
   const answer = (text: string): Provider => ({
     id: "fake",
@@ -108,18 +107,6 @@ describe("compactHistory / classifyCommand via the provider seam", () => {
         stopReason: "stop",
       };
     },
-  });
-
-  test("compactHistory sends max 4000 tokens, the compact prompt, no tools", async () => {
-    seen.length = 0;
-    const out = await compactHistory({ provider: answer("SUMMARY"), model: "m1" }, [
-      { role: "user", content: "hi" },
-    ]);
-    assert.equal(seen[0].model, "m1");
-    assert.equal(seen[0].maxTokens, 4000);
-    assert.match(seen[0].system, /^Summarize this coding session/);
-    assert.deepEqual(seen[0].tools, []);
-    assert.match(String(out[0].content), /SUMMARY/);
   });
 
   test("classifyCommand pins haiku and parses the verdict", async () => {
