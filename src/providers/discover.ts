@@ -17,7 +17,7 @@ import type { ProviderConfig } from "./presets.js";
 import { loadProviders, loadKey } from "../config.js";
 
 export const PROBE_TIMEOUT_MS = 3000;
-/** Below this, sprite's own prompt (~10K tokens) leaves no room to work. */
+/** Below this, sprite's prompt (~4K tokens) plus file reads and tool output overflow within a few steps. */
 export const MIN_USEFUL_CONTEXT = 16_384;
 /** Ollama's /v1 route runs at the server default; 4K when VRAM < 24 GiB. */
 const OLLAMA_ASSUMED_CONTEXT = 4096;
@@ -106,7 +106,7 @@ export function lmstudioFound(spec: string, model: string, json: any): Found {
   const problems: string[] = [];
   if (loaded !== undefined && loaded < MIN_USEFUL_CONTEXT) {
     problems.push(
-      `is loaded with ${kfmt(loaded)} of context — sprite's prompt alone is ~10K tokens. ` +
+      `is loaded with ${kfmt(loaded)} of context, which fills up within a few tool calls (32K or more works well). ` +
         `Reload it with a larger context (LM Studio: model settings → Context Length).`,
     );
   }
@@ -138,7 +138,7 @@ export function ollamaFound(spec: string, show: any, ps: any, model: string): Fo
   const notice =
     effective < MIN_USEFUL_CONTEXT
       ? `${spec} will run with ${kfmt(effective)} of context${how}${trained ? ` though it was trained for ${kfmt(trained)}` : ""}. ` +
-        `Ollama's /v1 route can't set it per request — start the server with OLLAMA_CONTEXT_LENGTH=32768 (or higher); sprite's prompt alone is ~10K tokens.`
+        `Ollama's /v1 route can't set it per request — start the server with OLLAMA_CONTEXT_LENGTH=32768 (or higher).`
       : undefined;
   return { contextWindow: effective, notice };
 }
