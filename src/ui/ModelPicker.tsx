@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Box, Text, useInput } from "ink";
 import { canonicalSpec, modelOptions, type ModelOption } from "../providers/index.js";
+import { listModels, liveProviders } from "../providers/discover.js";
 
 type Props = {
   current: string;
@@ -23,7 +24,27 @@ function load(current: string): { options: ModelOption[]; currentSpec: string; e
 }
 
 export function ModelPicker({ current, onConfirm, onCancel }: Props) {
-  const { options, currentSpec, error } = useMemo(() => load(current), [current]);
+  const { options: base, currentSpec, error } = useMemo(() => load(current), [current]);
+  // Local servers with no configured model list (LM Studio, Ollama) are asked
+  // what they have right now. A server that isn't running contributes nothing.
+  const [live, setLive] = useState<ModelOption[]>([]);
+  useEffect(() => {
+    let on = true;
+    for (const name of liveProviders()) {
+      void listModels(name).then((ids) => {
+        if (!on || ids.length === 0) return;
+        setLive((prev) => [
+          ...prev.filter((o) => o.provider !== name),
+          ...ids.map((id) => ({ spec: `${name}/${id}`, label: `${name}/${id}`, provider: name })),
+        ]);
+      });
+    }
+    return () => {
+      on = false;
+    };
+  }, []);
+  // Live groups are appended, so the selection index of configured rows never shifts.
+  const options = useMemo(() => [...base, ...live], [base, live]);
   const isCurrent = (o: ModelOption) => {
     try {
       return canonicalSpec(o.spec) === currentSpec;
