@@ -711,3 +711,18 @@ describe("bash — auto-mode classifier failures fall back to the prompt", () =>
     });
   }
 });
+
+describe("edit_file — missing strings are errors, never the text 'undefined'", () => {
+  test("new_str missing or null → error, file untouched", async () => {
+    const f = path.join(fs.mkdtempSync(path.join(process.cwd(), ".tmp-edit-")), "a.txt");
+    fs.writeFileSync(f, "foo\n");
+    try {
+      const rel = path.relative(process.cwd(), f);
+      await assert.rejects(executeTool("edit_file", { path: rel, old_str: "foo" }, ctx), /new_str must be a string/);
+      await assert.rejects(executeTool("edit_file", { path: rel, old_str: "foo", new_str: null }, ctx), /new_str must be a string/);
+      assert.equal(fs.readFileSync(f, "utf8"), "foo\n");
+    } finally {
+      fs.rmSync(path.dirname(f), { recursive: true, force: true });
+    }
+  });
+});

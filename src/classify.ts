@@ -175,6 +175,10 @@ function checkSegment(seg: Segment, prevCmd: string): string | null {
     }
     if (!(head in WRAPPERS)) break;
     if (head === "xargs") viaXargs = true;
+    // env -S 'cmd args' splits one string into a command: opaque like sh -c.
+    if (head === "env" && w.some((x) => x === "-S" || x.startsWith("-S") || x.startsWith("--split-string"))) {
+      return "env -S hides the real command";
+    }
     const valued = WRAPPERS[head];
     let i = 1;
     while (i < w.length && (w[i].startsWith("-") || ENV_ASSIGN.test(w[i]) || (head === "timeout" && /^[\d.]+[smhd]?$/.test(w[i])) || (head === "nice" && /^\d+$/.test(w[i])))) {
@@ -183,6 +187,9 @@ function checkSegment(seg: Segment, prevCmd: string): string | null {
     w = w.slice(i);
   }
   if (!w.length) return null;
+  // A command word that is computed at run time (`$(echo rm) -rf ~`, `$CMD x`)
+  // or a segment left starting with a flag can't be judged statically.
+  if (/^[$`-]/.test(w[0])) return "command name is computed at run time";
   const cmd = base(w[0]);
   const args = w.slice(1);
   const hasFlag = (letters: string, long: string[] = []) =>
@@ -217,9 +224,21 @@ function checkSegment(seg: Segment, prevCmd: string): string | null {
     if (sub === "push" && (restFlag("f", ["--force", "--force-with-lease", "--force-if-includes", "--mirror"]) || rest.some((a) => a.startsWith("+")))) {
       return "git push rewrites remote history";
     }
+    if (sub === "push" && (restFlag("d", ["--delete", "--prune"]) || rest.some((a) => a.startsWith(":")))) {
+      return "git push deletes remote refs";
+    }
     if (sub === "reset" && rest.includes("--hard")) return "git reset --hard discards work";
     if (sub === "clean" && restFlag("f", ["--force"])) return "git clean -f deletes untracked files";
   }
+  // Uploading a local file: curl -d @f / --data-binary @f / -F x=@f / -T f, wget --post-file.
+  if (cmd === "curl") {
+    const up = args.some((a, i) =>
+      /^(-T|--upload-file)$/.test(a) || /^-T./.test(a) ||
+      (/^(-d|--data|--data-binary|--data-raw|--data-urlencode|--json|-F|--form)$/.test(a) && /(^|=)@/.test(args[i + 1] ?? "")) ||
+      /^(-d|-F)@/.test(a) || /^--(data[\w-]*|json|form)=.*@/.test(a));
+    if (up) return "curl uploads a local file";
+  }
+  if (cmd === "wget" && args.some((a) => /^--(post|body)-file/.test(a))) return "wget uploads a local file";
   if ((cmd === "chmod" || cmd === "chown" || cmd === "chgrp") && hasFlag("R", ["--recursive"])) return `${cmd} -R is recursive`;
   if (cmd.startsWith("mkfs") || cmd === "wipefs") return `${cmd} formats a device`;
   if (cmd === "dd" && args.some((a) => a.startsWith("of="))) return "dd of= overwrites its target";
@@ -317,7 +336,10 @@ export async function classifyCommand(
     const resp = await target.provider.stream(
       {
         model: target.smallModel ?? target.model,
-        maxTokens: 150,
+        // Room for reasoning: thinking models (Haiku 5.5 thinks by default,
+        // local <think> models, gpt-5-class) spend output tokens before the
+        // JSON verdict; at 150 they ran out and every command was flagged.
+        maxTokens: 2048,
         system:
           CLASSIFY_PROMPT +
           (projectContext

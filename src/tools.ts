@@ -552,11 +552,17 @@ export async function executeTool(
       if (ctx.getMode() === "plan") {
         return "Refused: plan mode is active — no edits allowed. Finish the plan and call exit_plan_mode to request approval.";
       }
+      // A missing or null string must be an error, not the text "undefined"/"null".
+      const str = (v: unknown, name: string): string => {
+        if (typeof v !== "string") throw new Error(`edit_file: ${name} must be a string (got ${v === null ? "null" : typeof v}).`);
+        return v;
+      };
       const edits = Array.isArray(input.edits)
-        ? (input.edits as Array<{ old_str: unknown; new_str: unknown }>).map(
-            (e) => ({ old_str: String(e.old_str), new_str: String(e.new_str) }),
-          )
-        : [{ old_str: String(input.old_str), new_str: String(input.new_str) }];
+        ? (input.edits as Array<{ old_str: unknown; new_str: unknown }>).map((e, i) => ({
+            old_str: str(e?.old_str, `edits[${i}].old_str`),
+            new_str: str(e?.new_str, `edits[${i}].new_str`),
+          }))
+        : [{ old_str: str(input.old_str, "old_str"), new_str: str(input.new_str, "new_str") }];
       return await editFile(String(input.path), edits, ctx);
     }
     case "bash":

@@ -384,3 +384,15 @@ test("assembler: a server that repeats one id across calls gets distinct ids", a
   assert.notEqual(calls[1].id, "call_0");
   assert.deepEqual(calls.map((c) => c.args.path), ["a", "b"]);
 });
+
+test("in-stream error codes: string client codes are not retried as transient", async () => {
+  const { streamErrorStatus, classify } = await import("./http.js");
+  const { TransientError, RateLimitError, ContextOverflowError } = await import("./errors.js");
+  assert.equal(streamErrorStatus({ code: "invalid_request_error" }), 400);
+  assert.ok(!(classify(streamErrorStatus({ code: "invalid_request_error" }), "bad tool schema") instanceof TransientError));
+  assert.ok(classify(streamErrorStatus({ code: "rate_limit_exceeded" }), "slow down") instanceof RateLimitError);
+  assert.ok(classify(streamErrorStatus({ code: "server_error" }), "oops") instanceof TransientError);
+  assert.ok(classify(streamErrorStatus({}), "upstream dropped") instanceof TransientError);
+  assert.ok(classify(streamErrorStatus({ code: "context_length_exceeded" }), "maximum context length exceeded") instanceof ContextOverflowError);
+  assert.equal(streamErrorStatus({ code: 502 }), 502);
+});

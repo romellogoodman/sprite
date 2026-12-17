@@ -22,7 +22,7 @@ import { normalizeMessages } from "./normalize.js";
 // OpenAI caps tool-call ids at 40 chars; safe for every compat server.
 const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 const MAX_ID_LENGTH = 40;
-import { classify, errorText, maskSecrets } from "./http.js";
+import { classify, errorText, maskSecrets, streamErrorStatus } from "./http.js";
 import { extractTextToolCalls } from "./toolcalls.js";
 
 export { maskSecrets };
@@ -284,8 +284,7 @@ export function createChatProvider(opts: ChatProviderOptions): Provider {
         if (chunk.error) {
           const e = chunk.error;
           const msg = typeof e === "string" ? e : (e.message ?? JSON.stringify(e));
-          const code = typeof e?.code === "number" ? e.code : undefined;
-          throw classify(code, mask(`stream error: ${msg}`));
+          throw classify(streamErrorStatus(e), mask(`stream error: ${msg}`));
         }
         if (chunk.usage) usage = chunk.usage;
         const choice = chunk.choices?.[0];

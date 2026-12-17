@@ -24,6 +24,25 @@ export function retryAfterMs(h: Headers | undefined): number | undefined {
 
 const QUOTA = /insufficient_quota|quota|billing|credit/i;
 
+/**
+ * Status for an error that arrived inside a 200 stream. Servers put either an
+ * HTTP-like number or a string code there; a string code that names a client
+ * error must not be classed transient (it would be retried for nothing).
+ * No code at all stays undefined ⇒ transient (a dropped upstream, usually).
+ */
+export function streamErrorStatus(e: unknown): number | undefined {
+  const code = (e as { code?: unknown; type?: unknown } | null)?.code ?? (e as { type?: unknown } | null)?.type;
+  if (typeof code === "number") return code;
+  if (typeof code === "string") {
+    if (/^\d{3}$/.test(code)) return Number(code);
+    if (/rate|too_many/i.test(code)) return 429;
+    if (/auth|api_key|permission|forbidden/i.test(code)) return 401;
+    if (/server|overload|unavailable|timeout|internal/i.test(code)) return undefined;
+    return 400; // invalid_request_error, context_length_exceeded, not_found, …
+  }
+  return undefined;
+}
+
 export function classify(status: number | undefined, message: string, headers?: Headers): ProviderError {
   const o = { status };
   if (status === 401 || status === 403) return new AuthError(message, o);
