@@ -59,7 +59,9 @@ export type AgentEvent =
   | { type: "text"; text: string }
   | { type: "tool_use"; id: string; name: string; input: unknown }
   | { type: "tool_result"; id: string; name: string; output: string; isError: boolean }
-  | { type: "usage"; input: number; output: number }
+  /** input = total prompt tokens (uncached + cacheRead + cacheWrite); the
+   * breakdown is for cost display. */
+  | { type: "usage"; input: number; output: number; cacheRead: number; cacheWrite: number }
   | { type: "compacted"; before: number; after: number; pct: number }
   | { type: "retry"; attempt: number; delayMs: number; reason: string }
   /** Fires after each tool round-trip with the messages so far. Save here so a
@@ -189,7 +191,13 @@ export async function runTurn(
     const outputTokens = u?.output ?? 0;
     totalIn += inputTokens;
     totalOut += outputTokens;
-    onEvent({ type: "usage", input: inputTokens, output: outputTokens });
+    onEvent({
+      type: "usage",
+      input: inputTokens,
+      output: outputTokens,
+      cacheRead: u?.cacheRead ?? 0,
+      cacheWrite: u?.cacheWrite ?? 0,
+    });
 
     const toolCalls: ToolCallBlock[] = [];
     for (const block of response.content) {
