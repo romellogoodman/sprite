@@ -1,6 +1,6 @@
 ---
 name: drive-sprite
-description: Drive a real sprite session (this repo's CLI coding agent) inside tmux to test a change end to end — type into the TUI as the user would, answer its bash/write/note/plan prompts, switch models and providers, read the screen, then check what it actually did from its session JSONL and the files it wrote. Use when asked to "try it in sprite", "drive sprite", "dogfood sprite", test the TUI (/login, /model, /compact, plan or auto mode, confirmation prompts), or see how a model behaves through sprite against LM Studio, Ollama, OpenRouter, OpenAI or Anthropic. Do NOT use for unit tests (npm test) or single headless checks you can run directly with `sprite -p`.
+description: Drive a real sprite session (this repo's CLI coding agent) inside tmux to test a change end to end — type into the TUI as the user would, answer its bash/write/note prompts, switch models and providers, read the screen, then check what it actually did from its session JSONL and the files it wrote. Use when asked to "try it in sprite", "drive sprite", "dogfood sprite", test the TUI (/login, /model, /compact, auto mode, confirmation prompts), or see how a model behaves through sprite against LM Studio, Ollama, OpenRouter, OpenAI or Anthropic. Do NOT use for unit tests (npm test) or single headless checks you can run directly with `sprite -p`.
 allowed-tools: Bash(tmux new-session *) Bash(tmux send-keys *) Bash(tmux capture-pane *) Bash(tmux pipe-pane *) Bash(tmux kill-session *) Bash(tmux ls) Bash(bash *wait-settle.sh *) Bash(mkdir *) Bash(git init *) Bash(ls *) Bash(cat *) Read
 ---
 
@@ -18,7 +18,7 @@ you're testing the working tree, not an installed copy.
 ## When this is the right tool
 
 - Anything interactive: `/login`, `/model`, `/compact`, `/clear`, `/logout`,
-  shift+tab mode cycling (default → plan → auto), the bash/write/note/plan
+  shift+tab mode toggling (default ↔ auto), the bash/write/note
   prompts, Esc to abort, the ask_user_question picker.
 - A multi-turn task where behavior depends on how the agent reacts to you.
 - Comparing models or providers on the same task.
@@ -125,10 +125,10 @@ tmux capture-pane -t sprite-drive-1 -p -S -60 | grep -v '^\s*$' | tail -30
 What to read on screen:
 
 - `● tool_name args` — one per tool call; the dot is yellow while it runs, green when done, red on error, with the clipped output indented below. `✗ …` lines are turn errors.
-- The **status row** under the input: mode (`plan mode` / `auto mode`),
+- The **status row** under the input: mode (`auto mode` when on),
   context % (only at 60%+, and only when the window is known), session cost
   (only when the model has prices). The caret `❯` color is the mode accent
-  (cyan default, magenta plan, green auto).
+  (cyan default, green auto).
 - `⚠ …` lines — notices from discovery or the loop guard.
 
 **Answer prompts deliberately.** Read what's asked before every keystroke;
@@ -139,7 +139,6 @@ you're the only safety check on the inner session.
 | Bash command | `y` run once · `a` always allow this prefix in this project (sandboxed runs only; not offered for `sandbox:false`) · `n` deny |
 | Write outside the workspace | `y` once · `a` always under the shown dir · `n` deny |
 | save_note | `y` save · `n` skip |
-| Plan approval (plan mode) | `y`/Enter approve · `n` reject, then type feedback |
 | ask_user_question | arrows to move, Enter to pick; "Other" lets you type |
 | Model picker (`/model`) | arrows, Enter; Esc cancels |
 | `/login` | provider list → key (masked) → model list, or typed model id for OpenRouter/custom |
@@ -149,7 +148,7 @@ anything you wouldn't run yourself and tell the agent why in a normal message.
 In auto mode, a bash prompt that appears carries the classifier's reason —
 check that the reason matches the command.
 
-**Modes:** `tmux send-keys -t sprite-drive-1 BTab` cycles default → plan →
+**Modes:** `tmux send-keys -t sprite-drive-1 BTab` toggles default ↔
 auto. Confirm on the status row after each press. **Esc** aborts a running
 turn.
 

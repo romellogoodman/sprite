@@ -22,7 +22,6 @@ import {
   type BashApproval,
   type BashDetails,
   type PermissionMode,
-  type PlanDecision,
   type Question,
   type QuestionAnswer,
   type ToolContext,
@@ -32,7 +31,7 @@ import { startSession, loadLastSession, type Session } from "../session.js";
 import { poem } from "../poem.js";
 import { saveKey, clearKey, loadProviders } from "../config.js";
 import { PromptInput } from "./PromptInput.js";
-import { BRAND, PLAN_ACCENT, AUTO_ACCENT, WARN } from "./theme.js";
+import { BRAND, AUTO_ACCENT, WARN } from "./theme.js";
 import { Header } from "./Header.js";
 import { Line, type DisplayLine } from "./Line.js";
 import { BashConfirm } from "./BashConfirm.js";
@@ -42,7 +41,6 @@ import { ModelPicker } from "./ModelPicker.js";
 import { Login } from "./Login.js";
 import { ProviderLogin } from "./ProviderLogin.js";
 import { QuestionPrompt } from "./QuestionPrompt.js";
-import { PlanApproval } from "./PlanApproval.js";
 
 type PendingBash = {
   command: string;
@@ -57,10 +55,6 @@ type PendingWrite = {
 type PendingQuestion = {
   questions: Question[];
   resolve: (a: QuestionAnswer[]) => void;
-};
-type PendingPlan = {
-  plan: string;
-  resolve: (d: PlanDecision) => void;
 };
 type PendingNote = {
   note: string;
@@ -145,7 +139,6 @@ export function App({
   const [pendingWrite, setPendingWrite] = useState<PendingWrite | null>(null);
   const [pendingQuestion, setPendingQuestion] =
     useState<PendingQuestion | null>(null);
-  const [pendingPlan, setPendingPlan] = useState<PendingPlan | null>(null);
   const [pendingNote, setPendingNote] = useState<PendingNote | null>(null);
   const [mode, setModeState] = useState<PermissionMode>("default");
   const modeRef = useRef<PermissionMode>("default");
@@ -184,7 +177,6 @@ export function App({
   const toolCtx = useRef<ToolContext>({
     trust,
     getMode: () => modeRef.current,
-    setMode,
     confirmBash: (command, reason, details) =>
       new Promise<BashApproval>((resolve) => {
         setPendingBash({ command, reason, details, resolve });
@@ -208,10 +200,6 @@ export function App({
       new Promise<QuestionAnswer[]>((resolve) => {
         setPendingQuestion({ questions, resolve });
       }),
-    approvePlan: (plan) =>
-      new Promise<PlanDecision>((resolve) => {
-        setPendingPlan({ plan, resolve });
-      }),
     confirmNote: (note) =>
       new Promise<boolean>((resolve) => {
         setPendingNote({ note, resolve });
@@ -220,11 +208,11 @@ export function App({
 
   useInput((ch, key) => {
     if (key.ctrl && ch === "o") setVerbose((v) => !v);
-    // Shift+Tab cycles permission modes: default ↔ plan. Only while idle —
+    // Shift+Tab toggles permission modes: default ↔ auto. Only while idle —
     // mid-turn mode flips still work at the tool layer (getMode() is live),
     // but the UX is confusing so we don't expose it here.
     if (key.shift && key.tab && !busy && !modelPickerOpen && !loginOpen) {
-      const cycle: PermissionMode[] = ["default", "plan", "auto"];
+      const cycle: PermissionMode[] = ["default", "auto"];
       const next =
         cycle[(cycle.indexOf(modeRef.current) + 1) % cycle.length]!;
       setMode(next);
@@ -252,11 +240,6 @@ export function App({
         const { resolve } = pendingQuestion;
         setPendingQuestion(null);
         resolve([]);
-      }
-      if (pendingPlan) {
-        const { resolve } = pendingPlan;
-        setPendingPlan(null);
-        resolve({ approved: false, feedback: "user cancelled" });
       }
       if (pendingNote) {
         const { resolve } = pendingNote;
@@ -637,21 +620,19 @@ export function App({
   handleSubmitRef.current = handleSubmit;
 
   // One accent color drives both the prompt caret and the status line, so a
-  // mode flip reads as a single signal (plan → magenta everywhere, etc.).
+  // mode flip reads as a single signal (auto → green everywhere).
   const accent = bashMode
     ? WARN
-    : mode === "plan"
-      ? PLAN_ACCENT
-      : mode === "auto"
-        ? AUTO_ACCENT
-        : busy
-          ? "gray"
-          : BRAND;
+    : mode === "auto"
+      ? AUTO_ACCENT
+      : busy
+        ? "gray"
+        : BRAND;
   const pct = info.contextWindow
     ? Math.round((100 * contextUsed) / info.contextWindow)
     : 0;
   const status = [
-    mode === "plan" ? "plan mode" : mode === "auto" ? "auto mode" : null,
+    mode === "auto" ? "auto mode" : null,
     pct >= 60 ? `${pct}% context` : null,
     sessionCost !== null ? formatCost(sessionCost) : null,
   ]
@@ -705,15 +686,6 @@ export function App({
             const { resolve } = pendingQuestion;
             setPendingQuestion(null);
             resolve([]);
-          }}
-        />
-      ) : pendingPlan ? (
-        <PlanApproval
-          plan={pendingPlan.plan}
-          onDecision={(d) => {
-            const { resolve } = pendingPlan;
-            setPendingPlan(null);
-            resolve(d);
           }}
         />
       ) : loginOpen ? (

@@ -10,8 +10,6 @@
 /** Main accent — prompt caret, header, pickers, selection highlights. */
 export const BRAND = "cyan";
 
-/** Accent when `plan` mode is active (shift+tab). */
-export const PLAN_ACCENT = "magenta";
 
 /** Accent when `auto` mode is active (shift+tab). */
 export const AUTO_ACCENT = "green";

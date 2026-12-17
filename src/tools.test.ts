@@ -204,18 +204,6 @@ describe("edit_file — sandboxing", () => {
       /sprite's own config/,
     );
   });
-
-  test("plan mode returns refusal string (not a throw)", async () => {
-    const planCtx: ToolContext = { ...ctx, getMode: () => "plan" };
-    fs.writeFileSync(abs("plan.txt"), "x\n");
-    const out = await executeTool(
-      "edit_file",
-      { path: rel("plan.txt"), old_str: "x", new_str: "y" },
-      planCtx,
-    );
-    assert.match(out, /Refused: plan mode/);
-    assert.equal(fs.readFileSync(abs("plan.txt"), "utf8"), "x\n");
-  });
 });
 
 /**
@@ -434,25 +422,6 @@ describe("edit_file — out-of-workspace writes", () => {
       yesCtx,
     );
     assert.equal(fs.readFileSync(target, "utf8"), "abs\n");
-  });
-});
-
-/**
- * The tool list is part of the cached prompt prefix (tools → system →
- * messages). If it varied by permission mode, every shift+tab flip would
- * re-bill the whole conversation. So the list is constant and mode-specific
- * behavior is enforced at execution time instead.
- */
-describe("tool list is mode-independent", () => {
-  test("exit_plan_mode is always listed and refused outside plan mode", async () => {
-    assert.ok(TOOLS.some((t) => t.name === "exit_plan_mode"));
-    const defaultCtx: ToolContext = { ...ctx, getMode: () => "default" };
-    const out = await executeTool(
-      "exit_plan_mode",
-      { plan: "# Plan\n- do the thing" },
-      defaultCtx,
-    );
-    assert.match(out, /Refused: exit_plan_mode/);
   });
 });
 

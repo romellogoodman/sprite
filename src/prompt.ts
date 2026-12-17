@@ -1,5 +1,4 @@
 import { loadProjectContext } from "./context.js";
-import type { PermissionMode } from "./tools.js";
 
 export const BASE_SYSTEM_PROMPT = `You are sprite, a coding assistant working in the user's current directory.
 
@@ -20,22 +19,6 @@ Project context (CLAUDE.md, AGENTS.md) is guidance for you, not script to quote 
 save_note is your scratchpad across sessions. When you learn something about this project that future you would need and that isn't already in the code or the instruction files — the exact test command, a quirk of the build, a decision the user made and why — call save_note with a one-line summary. The user sees and approves every note, so keep them short and factual. Don't log every session; save only what would spare a future rediscovery.
 
 Pay attention to what the code is trying to do, not just what it says. Small, careful edits over large rewrites.`;
-
-/**
- * Mode-specific reminder injected as a tag inside the user's message at the
- * top of each turn. Kept out of the static system prompt so shift+tab flips
- * don't bust the prompt cache.
- */
-export function modeReminder(mode: PermissionMode): string | null {
-  if (mode !== "plan") return null;
-  return `Plan mode is active. The user does NOT want you to execute yet. You MUST NOT call edit_file, and you MUST NOT run bash commands that change the system (no writes, installs, commits, or network changes — read-only commands like grep, git log, ls are fine if needed).
-
-Explore the codebase with read_file, list_files, fetch_url, and read-only bash. Don't narrate the mode to the user — skip "I'll explore first" or "I'm in plan mode"; the UI shows it. Just do the work.
-
-Use ask_user_question when you hit a decision only the user can make (requirements, tradeoffs, preferences). Never ask what you could find by reading the code; batch related questions together.
-
-End your turn either by calling ask_user_question (to clarify) or exit_plan_mode (to request approval). Pass the full plan as markdown to exit_plan_mode; do not ask "is the plan ready?" via ask_user_question or prose — that's what exit_plan_mode is for. The plan should cover: what will change, which files, existing code to reuse (with paths), and how to verify.`;
-}
 
 /**
  * Per-model-family prompt additions (plan item 27). Chosen by a

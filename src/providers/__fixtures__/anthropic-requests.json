@@ -219,22 +219,6 @@
           "required": [
             "note"
           ]
-        }
-      },
-      {
-        "name": "exit_plan_mode",
-        "description": "Call this when you are in plan mode and the plan is ready for user approval. Pass the full plan as markdown in the `plan` argument; the user will see it and approve or reject. On approval, plan mode ends and you can make edits. On rejection, you stay in plan mode and the user's feedback comes back as the tool result. Do NOT use ask_user_question to ask 'is the plan ready?' — that's exactly what this tool is for. Only usable in plan mode; outside it the call is refused.",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "plan": {
-              "type": "string",
-              "description": "The full plan as markdown. Include: what will change, which files, existing code to reuse (with paths), and how to verify."
-            }
-          },
-          "required": [
-            "plan"
-          ]
         },
         "cache_control": {
           "type": "ephemeral"
@@ -476,22 +460,6 @@
           },
           "required": [
             "note"
-          ]
-        }
-      },
-      {
-        "name": "exit_plan_mode",
-        "description": "Call this when you are in plan mode and the plan is ready for user approval. Pass the full plan as markdown in the `plan` argument; the user will see it and approve or reject. On approval, plan mode ends and you can make edits. On rejection, you stay in plan mode and the user's feedback comes back as the tool result. Do NOT use ask_user_question to ask 'is the plan ready?' — that's exactly what this tool is for. Only usable in plan mode; outside it the call is refused.",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "plan": {
-              "type": "string",
-              "description": "The full plan as markdown. Include: what will change, which files, existing code to reuse (with paths), and how to verify."
-            }
-          },
-          "required": [
-            "plan"
           ]
         },
         "cache_control": {
@@ -775,22 +743,6 @@
           },
           "required": [
             "note"
-          ]
-        }
-      },
-      {
-        "name": "exit_plan_mode",
-        "description": "Call this when you are in plan mode and the plan is ready for user approval. Pass the full plan as markdown in the `plan` argument; the user will see it and approve or reject. On approval, plan mode ends and you can make edits. On rejection, you stay in plan mode and the user's feedback comes back as the tool result. Do NOT use ask_user_question to ask 'is the plan ready?' — that's exactly what this tool is for. Only usable in plan mode; outside it the call is refused.",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "plan": {
-              "type": "string",
-              "description": "The full plan as markdown. Include: what will change, which files, existing code to reuse (with paths), and how to verify."
-            }
-          },
-          "required": [
-            "plan"
           ]
         },
         "cache_control": {
@@ -1092,22 +1044,6 @@
           },
           "required": [
             "note"
-          ]
-        }
-      },
-      {
-        "name": "exit_plan_mode",
-        "description": "Call this when you are in plan mode and the plan is ready for user approval. Pass the full plan as markdown in the `plan` argument; the user will see it and approve or reject. On approval, plan mode ends and you can make edits. On rejection, you stay in plan mode and the user's feedback comes back as the tool result. Do NOT use ask_user_question to ask 'is the plan ready?' — that's exactly what this tool is for. Only usable in plan mode; outside it the call is refused.",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "plan": {
-              "type": "string",
-              "description": "The full plan as markdown. Include: what will change, which files, existing code to reuse (with paths), and how to verify."
-            }
-          },
-          "required": [
-            "plan"
           ]
         },
         "cache_control": {
@@ -1430,22 +1366,6 @@
           },
           "required": [
             "note"
-          ]
-        }
-      },
-      {
-        "name": "exit_plan_mode",
-        "description": "Call this when you are in plan mode and the plan is ready for user approval. Pass the full plan as markdown in the `plan` argument; the user will see it and approve or reject. On approval, plan mode ends and you can make edits. On rejection, you stay in plan mode and the user's feedback comes back as the tool result. Do NOT use ask_user_question to ask 'is the plan ready?' — that's exactly what this tool is for. Only usable in plan mode; outside it the call is refused.",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "plan": {
-              "type": "string",
-              "description": "The full plan as markdown. Include: what will change, which files, existing code to reuse (with paths), and how to verify."
-            }
-          },
-          "required": [
-            "plan"
           ]
         },
         "cache_control": {

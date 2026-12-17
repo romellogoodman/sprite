@@ -2,7 +2,7 @@
 
 A small helping hand inside your computer.
 
-A CLI coding agent: an LLM in a loop with a handful of tools — `read_file`, `list_files`, `edit_file`, `bash`, `fetch_url`, plus a few for steering (questions, plan approval, notes). It works in whatever directory you run it from.
+A CLI coding agent: an LLM in a loop with a handful of tools — `read_file`, `list_files`, `edit_file`, `bash`, `fetch_url`, plus a few for steering (questions, notes). It works in whatever directory you run it from.
 
 ## Setup
 
@@ -26,7 +26,7 @@ sprite talks to Anthropic natively and to anything that speaks the OpenAI Chat C
 `/login` is the one way to set a provider up from inside sprite:
 
 1. **Pick a provider**: the presets, anything in `providers.json`, or *Custom (OpenAI-compatible URL)…*. Each row says whether a key is already saved, set in the environment, or not needed.
-2. **Credentials**: hosted providers get a masked key prompt that names the env var (if it's already set, enter uses it). LM Studio and Ollama on localhost skip this. *Custom* asks for a name, a base URL (http or https), `chat` or `responses`, and an optional key. The provider is written to `~/.config/sprite/providers.json` (0600, merged with what's there); the key goes to `config.json`, never into `providers.json`.
+2. **Credentials**: hosted providers get a masked key prompt that names the env var (if it's already set, enter uses it). LM Studio and Ollama on localhost skip this. *Custom* asks for the base URL (http or https), then a short name (suggested from the URL, e.g. `local4655`), `chat` or `responses`, and an optional key. The provider is written to `~/.config/sprite/providers.json` (0600, merged with what's there); the key goes to `config.json`, never into `providers.json`.
 3. **Check**: one cheap request (`GET /models`; Anthropic's models endpoint) confirms the key. A rejected key shows an error with the key masked, and you can retry.
 4. **Model**: providers that can list models show a picker (Anthropic: the built-in catalog; OpenAI: `/models`, chat and reasoning models only; LM Studio/Ollama: what the server has now; a custom server: its `/models`). **OpenRouter**, and any custom server whose list fails, ask you to type the model id (e.g. `anthropic/claude-sonnet-5-5`).
 
@@ -203,7 +203,7 @@ sprite -p "build it" --no-sandbox                             # run bash without
 ## In the prompt
 
 - `↑ / ↓` — recall previous prompts
-- `Shift+Tab` — cycle mode: **default** (prompts before running bash) → **plan** (read-only; propose a plan for approval before editing) → **auto** (a fast model — the provider's `smallModel` — waves through safe bash; anything irreversible, destructive, or exfiltrating still stops for your confirmation). The caret stays `❯`; the accent color and status line show which mode you're in.
+- `Shift+Tab` — toggle mode: **default** (prompts before running bash) ↔ **auto** (a fast model — the provider's `smallModel` — waves through safe bash; anything irreversible, destructive, or exfiltrating still stops for your confirmation). The caret stays `❯`; the accent color and status line show which mode you're in.
 - `Esc` — clear the input; if a turn is running, cancel it
 - `Ctrl+O` — expand/collapse tool output in the transcript
 - `Ctrl+A / E / U` — start of line, end of line, clear line

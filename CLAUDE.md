@@ -31,7 +31,7 @@ TypeScript/Node (ESM), `@anthropic-ai/sdk` (Anthropic adapter only; the OpenAI-s
 - `src/util.ts` — `model()` (`SPRITE_MODEL` or the default), `withTimeout`
 - `src/agent.ts` — `runTurn()` loop, `@path` expansion, `AgentEvent`; wires discovery, overflow recovery, auto-compact and the loop guard
 - `src/execute.ts` — per-call execution: argument repair, `LoopGuard`, parallel read-only batches
-- `src/prompt.ts` — `buildSystemPrompt(cwd, model)`, plan-mode reminder, per-model-family prompt additions
+- `src/prompt.ts` — `buildSystemPrompt(cwd, model)`, per-model-family prompt additions
 - `src/context.ts` — loads `AGENTS.md`/`CLAUDE.md`/notes into the system prompt (shared by the loop and the classifier)
 - `src/compact.ts` — `/compact` and auto-compact: cache-sharing summary request, overflow pruning
 - `src/classify.ts` — auto-mode bash classifier: deterministic pre-check, then one small-model call
@@ -66,19 +66,19 @@ TypeScript/Node (ESM), `@anthropic-ai/sdk` (Anthropic adapter only; the OpenAI-s
 - `src/probe.ts` — `npm run probe`; model-behavior reports to `docs/probes/`
 - `src/ui/theme.ts` — all TUI colors (brand/mode accents/warn) in one place
 - `src/ui/` — Ink/React components
-  - `App.tsx` — top-level state, slash commands, event loop wiring; owns the single `accent` color shared by the prompt caret and the status line below the input (renders "plan mode"/"auto mode", context % only at 60%+, and session cost when prices are known; always one row so it can't jump the layout)
+  - `App.tsx` — top-level state, slash commands, event loop wiring; owns the single `accent` color shared by the prompt caret and the status line below the input (renders "auto mode", context % only at 60%+, and session cost when prices are known; always one row so it can't jump the layout)
   - `Line.tsx` — renders one transcript row; owns `DisplayLine`
   - `Markdown.tsx` — marked→Ink renderer for assistant text
   - `PromptInput.tsx` — input: cursor, history, bracketed paste
   - `Header.tsx` — frozen masthead, no live props. Rendered once as item 0 of the transcript `<Static>` so it prints at the top and scrolls away. Do NOT add live state here (context %, mode) — Ink would repaint it every turn and it'd walk down the page; live status belongs in `App.tsx` below the input
   - `ProviderLogin.tsx` — `/login` state machine (provider → credentials → check → model); `CredentialPrompt.tsx` — masked key input shared with first-run `Login.tsx`
-  - `BashConfirm.tsx`, `WriteConfirm.tsx`, `NoteConfirm.tsx`, `Login.tsx`, `ModelPicker.tsx`, `QuestionPrompt.tsx`, `PlanApproval.tsx`
+  - `BashConfirm.tsx`, `WriteConfirm.tsx`, `NoteConfirm.tsx`, `Login.tsx`, `ModelPicker.tsx`, `QuestionPrompt.tsx`
 
 See README.md for user-facing flags and commands.
 
 ## Tools
 
-Capability tools: `read_file`, `list_files`, `edit_file`, `bash`, `fetch_url`. Control-flow tools: `ask_user_question` (multi-choice, always available), `exit_plan_mode` (plan mode only), `save_note` (confirmation-gated; writes to `~/.config/sprite/notes/` so `edit_file` can't reach it and a cloned repo can't pre-seed it). Keep the capability set small — additions need a real reason, not just convenience. Most new capabilities should go through `bash` or a script the model writes. Evaluate proposals on their merits; don't refuse reflexively.
+Capability tools: `read_file`, `list_files`, `edit_file`, `bash`, `fetch_url`. Control-flow tools: `ask_user_question` (multi-choice), `save_note` (confirmation-gated; writes to `~/.config/sprite/notes/` so `edit_file` can't reach it and a cloned repo can't pre-seed it). Keep the capability set small — additions need a real reason, not just convenience. Most new capabilities should go through `bash` or a script the model writes. Evaluate proposals on their merits; don't refuse reflexively.
 
 ## Providers
 
@@ -94,7 +94,7 @@ Capability tools: `read_file`, `list_files`, `edit_file`, `bash`, `fetch_url`. C
 
 ## Permissions
 
-Three modes, cycled with shift+tab (`default → plan → auto`): the caret stays `❯`; the mode reads from the accent color (cyan/magenta/green) and the status line. Plan mode refuses `edit_file` and non-read-only `bash`; the turn ends with `exit_plan_mode(plan)` which prompts for approval and drops back to `default`. The mode is read live via `ctx.getMode()` so mid-turn flips apply to the next tool call. `modeReminder` injects a plan-mode notice for the model; `auto` injects nothing — the model never learns it's in auto mode, because auto only changes execution gating, not what the model should do.
+Two modes, toggled with shift+tab (`default ↔ auto`): the caret stays `❯`; the mode reads from the accent color (cyan/green) and the status line. The mode is read live via `ctx.getMode()` so mid-turn flips apply to the next tool call. Nothing is injected for the model — it never learns it's in auto mode, because auto only changes execution gating, not what the model should do. (Plan mode was removed: its bash side was never enforced, and asking for a plan in plain words does the job.)
 
 `bash` prompts for confirmation; "always" saves a prefix to `~/.config/sprite/projects.json` keyed by absolute cwd (so a cloned repo can't pre-seed its own allowlist). Commands with shell operators always prompt. `--trust` skips it all. When touching this path, err toward more confirmation, not less.
 
@@ -114,7 +114,7 @@ Bash is spawned with a narrow env whitelist by default (`SAFE_ENV_KEYS` in `tool
 
 ## Prompt caching
 
-The Anthropic adapter (`providers/anthropic.ts`: `cachedSystem`/`cachedTools`/`withCacheMarker`) sets three cache breakpoints per request: the last tool def, the system block, and the final content block of the last message — the moving marker means the whole growing history re-reads from cache each round-trip. Side calls (`sideCall: true`) get none, and no thinking params. The mode reminder is injected into the user message, not the system prompt, so shift+tab flips don't bust the cache. The tool list (`TOOLS`) is the same in every mode for the same reason — tools are the *first* segment of the prefix, so a mode-dependent list would invalidate tools, system, and every message on the flip; `exit_plan_mode` stays listed and is refused at execution outside plan mode. The system prompt may vary **per model** (the family additions in `prompt.ts`; Claude gets none, so its bytes are unchanged) but never per turn. Don't add anything per-turn-variable to the system prompt or tool defs.
+The Anthropic adapter (`providers/anthropic.ts`: `cachedSystem`/`cachedTools`/`withCacheMarker`) sets three cache breakpoints per request: the last tool def, the system block, and the final content block of the last message — the moving marker means the whole growing history re-reads from cache each round-trip. Side calls (`sideCall: true`) get none, and no thinking params. The tool list (`TOOLS`) is the same in every mode — tools are the *first* segment of the prefix, so a mode-dependent list would invalidate tools, system, and every message on a shift+tab flip. Keep mode differences at execution time. The system prompt may vary **per model** (the family additions in `prompt.ts`; Claude gets none, so its bytes are unchanged) but never per turn. Don't add anything per-turn-variable to the system prompt or tool defs.
 
 `/compact` and auto-compact append the summary request to the *unchanged* history, on the same model with the same system prompt and tools, so the request hits the cache the loop already built. That is why `smallModel` is classifier-only: summarizing on a cheaper model would miss the cache and cost more. Other adapters: OpenRouter with `anthropic/…` models gets `cache_control` markers (`cacheFormat: "anthropic"`, same moving breakpoint on the last message); `api.openai.com` gets `prompt_cache_key` = the session id on Chat Completions and Responses (not on side calls). Servers with `cacheFormat: "none"` get nothing.
 

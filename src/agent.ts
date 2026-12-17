@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { TOOLS, assertReadable, type ToolContext } from "./tools.js";
 import { LoopGuard, runCalls } from "./execute.js";
 import { loadProjectContext } from "./context.js";
-import { buildSystemPrompt, modeReminder } from "./prompt.js";
+import { buildSystemPrompt } from "./prompt.js";
 import { compactHistory } from "./compact.js";
 import { findModel } from "./models.js";
 import { model } from "./util.js";
@@ -186,11 +186,7 @@ export async function runTurn(
       onEvent({ type: "notice", text: target.notice });
     }
   }
-  const reminder = modeReminder(ctx.getMode());
-  const firstMessage = reminder
-    ? `${userMessage}\n\n<system-reminder>\n${reminder}\n</system-reminder>`
-    : userMessage;
-  let messages: Message[] = [...history, { role: "user", content: firstMessage }];
+  let messages: Message[] = [...history, { role: "user", content: userMessage }];
 
   const started = Date.now();
   let totalIn = 0;

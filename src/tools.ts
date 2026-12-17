@@ -142,7 +142,7 @@ export function assertReadable(relPath: string): string {
   return abs;
 }
 
-export type PermissionMode = "default" | "plan" | "auto";
+export type PermissionMode = "default" | "auto";
 
 export type QuestionOption = { label: string; description: string };
 export type Question = {
@@ -152,16 +152,11 @@ export type Question = {
   multiSelect?: boolean;
 };
 export type QuestionAnswer = { question: string; answer: string };
-export type PlanDecision =
-  | { approved: true }
-  | { approved: false; feedback: string };
 
 /**
- * The tool list is identical in every permission mode. exit_plan_mode stays
- * listed outside plan mode and is refused at execution instead: tools are the
- * first segment of the cached prompt prefix, so a list that changed on a
- * shift+tab flip would invalidate tools, system, and every message on the
- * next request. Mode-specific guidance lives in the per-turn mode reminder.
+ * The tool list is identical in every permission mode: tools are the first
+ * segment of the cached prompt prefix, so a list that changed on a shift+tab
+ * flip would invalidate tools, system, and every message on the next request.
  */
 export const TOOLS: ToolDef[] = [
   {
@@ -364,22 +359,6 @@ export const TOOLS: ToolDef[] = [
       required: ["note"],
     },
   },
-  {
-    name: "exit_plan_mode",
-    description:
-      "Call this when you are in plan mode and the plan is ready for user approval. Pass the full plan as markdown in the `plan` argument; the user will see it and approve or reject. On approval, plan mode ends and you can make edits. On rejection, you stay in plan mode and the user's feedback comes back as the tool result. Do NOT use ask_user_question to ask 'is the plan ready?' — that's exactly what this tool is for. Only usable in plan mode; outside it the call is refused.",
-    parameters: {
-      type: "object",
-      properties: {
-        plan: {
-          type: "string",
-          description:
-            "The full plan as markdown. Include: what will change, which files, existing code to reuse (with paths), and how to verify.",
-        },
-      },
-      required: ["plan"],
-    },
-  },
 ];
 
 type ToolInput = Record<string, unknown>;
@@ -465,8 +444,6 @@ export type ToolContext = {
   trust: boolean;
   /** Live permission mode (read on each tool call so shift+tab mid-turn works). */
   getMode: () => PermissionMode;
-  /** Flip mode from tool side (used by exit_plan_mode on approval). */
-  setMode: (m: PermissionMode) => void;
   /**
    * Ask the user to approve a bash command. Returns their choice. `reason`
    * is set only in auto mode, when the classifier flagged the command — the
@@ -497,15 +474,13 @@ export type ToolContext = {
   ) => Promise<{ allow: boolean; reason?: string }>;
   /** Show multiple-choice questions and resolve with the answers. */
   askQuestion: (questions: Question[]) => Promise<QuestionAnswer[]>;
-  /** Show a plan and resolve with approval or rejection feedback. */
-  approvePlan: (plan: string) => Promise<PlanDecision>;
   /** Ask the user to approve saving a cross-session note. */
   confirmNote: (note: string) => Promise<boolean>;
 };
 
 /**
  * A ToolContext for driving runTurn without a UI. Mode is fixed to 'default';
- * interactive tools (ask_user_question, exit_plan_mode) auto-decline. bash
+ * interactive tools (ask_user_question) auto-decline. bash
  * calls that aren't already allowlisted go to onBash — defaulting to deny, so
  * pass `trust: true` or your own onBash if you want commands to run. Same
  * for out-of-workspace writes: onWrite defaults to deny, so headless callers
@@ -519,14 +494,9 @@ export function headlessContext(opts?: {
   return {
     trust: opts?.trust ?? false,
     getMode: () => "default",
-    setMode: () => {},
     confirmBash: opts?.onBash ?? (async () => "no"),
     confirmWrite: opts?.onWrite ?? (async () => "no"),
     askQuestion: async () => [],
-    approvePlan: async () => ({
-      approved: false,
-      feedback: "headless mode; plan approval unavailable",
-    }),
     confirmNote: async () => false,
   };
 }
@@ -549,9 +519,6 @@ export async function executeTool(
     case "list_files":
       return cap(listFiles(input.path ? String(input.path) : "."));
     case "edit_file": {
-      if (ctx.getMode() === "plan") {
-        return "Refused: plan mode is active — no edits allowed. Finish the plan and call exit_plan_mode to request approval.";
-      }
       // A missing or null string must be an error, not the text "undefined"/"null".
       const str = (v: unknown, name: string): string => {
         if (typeof v !== "string") throw new Error(`edit_file: ${name} must be a string (got ${v === null ? "null" : typeof v}).`);
@@ -603,19 +570,6 @@ export async function executeTool(
       const file = appendNote(note);
       return `Saved to ${file}. It'll be loaded on future sessions in this project.`;
     }
-    case "exit_plan_mode": {
-      if (ctx.getMode() !== "plan") {
-        return "Refused: exit_plan_mode can only be called while plan mode is active.";
-      }
-      const plan = String(input.plan ?? "").trim();
-      if (!plan) throw new Error("exit_plan_mode: plan is required.");
-      const decision = await ctx.approvePlan(plan);
-      if (decision.approved) {
-        ctx.setMode("default");
-        return "Plan approved. Plan mode is now off; proceed with the implementation.";
-      }
-      return `Plan rejected. User feedback: ${decision.feedback || "(none)"}. You are still in plan mode — adjust the plan and call exit_plan_mode again when ready.`;
-    }
     default:
       throw new Error(`Unknown tool: ${name}`);
   }
@@ -639,8 +593,6 @@ export function summarizeInput(name: string, input: unknown): string {
     }
     case "save_note":
       return String(o?.note ?? "");
-    case "exit_plan_mode":
-      return "(plan)";
     default:
       return JSON.stringify(input);
   }
