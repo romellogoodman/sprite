@@ -6,6 +6,7 @@ export function BashConfirm({
   reason,
   description,
   workdir,
+  unsandboxed,
 }: {
   command: string;
   reason?: string;
@@ -13,6 +14,8 @@ export function BashConfirm({
   description?: string;
   /** Set only when the command will run somewhere other than the cwd. */
   workdir?: string;
+  /** The model asked to run this outside the sandbox: say so, never allowlist. */
+  unsandboxed?: boolean;
 }) {
   const prefix = suggestBashPrefix(command);
   return (
@@ -22,6 +25,14 @@ export function BashConfirm({
       borderColor="yellow"
       paddingX={1}
     >
+      {unsandboxed && (
+        <Box marginBottom={1} flexDirection="column">
+          <Text color="red" bold>
+            ⚠ runs WITHOUT the sandbox — it can write anywhere you can
+          </Text>
+          <Text dimColor>approval is for this one run only; it is never saved</Text>
+        </Box>
+      )}
       {reason && (
         <Box marginBottom={1}>
           <Text color="yellow">⚠ auto mode flagged this: </Text>
@@ -45,10 +56,12 @@ export function BashConfirm({
         <Text>
           <Text color="cyan">[y]</Text> run once
         </Text>
-        <Text>
-          <Text color="cyan">[a]</Text> always allow{" "}
-          <Text dimColor>"{prefix} …" in this project</Text>
-        </Text>
+        {!unsandboxed && (
+          <Text>
+            <Text color="cyan">[a]</Text> always allow{" "}
+            <Text dimColor>"{prefix} …" in this project (sandboxed runs only)</Text>
+          </Text>
+        )}
         <Text>
           <Text color="cyan">[n]</Text> deny
         </Text>

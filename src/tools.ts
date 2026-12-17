@@ -19,6 +19,14 @@ import {
 } from "./config.js";
 import { invalidateFileCache } from "./completion.js";
 import { appendNote, sanitizeNote } from "./session.js";
+import {
+  SANDBOX_EXEC,
+  SANDBOX_DENIAL_NOTE,
+  buildSandbox,
+  looksSandboxDenied,
+  sandboxArgs,
+  sandboxEnabled,
+} from "./sandbox.js";
 
 /** The directory edits are confined to: the git root above cwd, or cwd itself. */
 function workspaceRoot(): string {
@@ -238,7 +246,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "bash",
     description:
-      "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown.",
+      "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown. On macOS commands run in a sandbox: they can read anywhere and use the network, but can only write inside the project, the temp directories and common package caches (npm, pip, cargo, go, etc.). A write elsewhere fails with \"Operation not permitted\" and the result gets a `[sandbox: …]` note.",
     parameters: {
       type: "object",
       properties: {
@@ -255,6 +263,11 @@ export const TOOLS: ToolDef[] = [
           type: "string",
           description:
             "Optional directory to run the command in, relative to the current working directory or absolute. Must be an existing directory inside the current project (the git root); anything else is refused. Defaults to the current working directory.",
+        },
+        sandbox: {
+          type: "boolean",
+          description:
+            "Default true. Set to false ONLY after a command failed with a `[sandbox: …]` note and you really need the blocked write (e.g. installing something outside the project). The user is asked to approve every unsandboxed command, one at a time, even if similar commands were approved before, so never set it pre-emptively and don't use it to avoid a sandbox error you could fix by writing inside the project.",
         },
       },
       required: ["command"],
@@ -438,7 +451,12 @@ export type BashApproval = "yes" | "always" | "no";
  * allowlist or classifier); `workdir` is the canonical directory the command
  * will run in, set only when it differs from the cwd.
  */
-export type BashDetails = { description?: string; workdir?: string };
+export type BashDetails = {
+  description?: string;
+  workdir?: string;
+  /** True when the model asked to run this WITHOUT the sandbox; the prompt must say so. */
+  unsandboxed?: boolean;
+};
 /** Same shape as BashApproval; kept as a distinct name for call-site clarity. */
 export type WriteApproval = "yes" | "always" | "no";
 
@@ -551,6 +569,7 @@ export async function executeTool(
           typeof input.workdir === "string" && input.workdir !== ""
             ? input.workdir
             : undefined,
+          input.sandbox === false,
         ),
       );
     case "fetch_url":
@@ -661,6 +680,7 @@ async function runBash(
   signal?: AbortSignal,
   description?: string,
   workdir?: string,
+  noSandbox = false,
 ): Promise<string> {
   // Validated before any prompt, so a refused workdir never reaches the
   // human as an approvable command. The allowlist (keyed by process cwd) and
@@ -669,11 +689,35 @@ async function runBash(
   const cwd = workdir === undefined ? undefined : resolveWorkdir(workdir);
   const shownDir =
     cwd !== undefined && cwd !== canonicalPath(process.cwd()) ? cwd : undefined;
-  const run = () => bash(command, signal, resolveBashEnv(ctx.trust), cwd);
+  // `sandbox:false` only means something when a sandbox would otherwise be
+  // applied; with it off/unavailable the normal gates below apply unchanged.
+  const unsandboxed = noSandbox && sandboxEnabled();
+  const run = () =>
+    bash(command, signal, resolveBashEnv(ctx.trust), cwd, {
+      sandbox: !unsandboxed,
+    });
 
-  // --trust, or an already-"always"-approved prefix: run, no questions,
-  // no classifier call. This path is identical in every mode.
-  if (ctx.trust || isBashAllowed(command)) return await run();
+  // --trust: run, no questions — including unsandboxed runs. (--trust skips
+  // every prompt by definition; it does not disable the sandbox itself.)
+  if (ctx.trust) return await run();
+
+  if (unsandboxed) {
+    // Escalation out of the sandbox ALWAYS goes to the human: skips the
+    // allowlist and, in auto mode, the classifier (a model must not be the
+    // one to wave itself out of the sandbox). "always" is downgraded to
+    // "once" — unsandboxed runs are never allowlisted, so each needs a yes.
+    const choice = await ctx.confirmBash(command, undefined, {
+      description: cleanDescription(description),
+      workdir: shownDir,
+      unsandboxed: true,
+    });
+    if (choice === "no") throw new Error("Command denied by user.");
+    return await run();
+  }
+
+  // An already-"always"-approved prefix: run, no questions, no classifier
+  // call (still sandboxed). Identical in every mode.
+  if (isBashAllowed(command)) return await run();
 
   // Auto mode: let a fast model wave through the obviously-safe commands.
   // Only flagged commands fall through to the human prompt, carrying the
@@ -1350,6 +1394,7 @@ export function bash(
   signal?: AbortSignal,
   env?: NodeJS.ProcessEnv,
   cwd?: string,
+  opts?: { sandbox?: boolean },
 ): Promise<string> {
   signal?.throwIfAborted();
   const t0 = Date.now();
@@ -1358,13 +1403,25 @@ export function bash(
   const withFooter = (body: string, status: string) =>
     `${body}${body.endsWith("\n") ? "" : "\n"}[${status} \u00b7 ${took()}]`;
   return new Promise((resolve, reject) => {
-    const child = spawn(command, {
+    // Seatbelt wrapper on macOS (see sandbox.ts); otherwise the plain shell.
+    const sandboxed = (opts?.sandbox ?? true) && sandboxEnabled();
+    const spec = sandboxed
+      ? buildSandbox({ workspace: WORKSPACE_REAL, configDir: CONFIG_DIR_REAL() })
+      : undefined;
+    const child = (spec
+      ? spawn(SANDBOX_EXEC, sandboxArgs(spec, command), {
+          cwd,
+          detached: process.platform !== "win32",
+          stdio: ["ignore", "pipe", "pipe"],
+          env: env ?? process.env,
+        })
+      : spawn(command, {
       cwd,
       shell: true,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
       env: env ?? process.env,
-    });
+    }));
     if (child.pid) liveBash.add(child.pid);
 
     let out = "";
@@ -1418,7 +1475,12 @@ export function bash(
           ),
         );
       } else {
-        resolve(withFooter(out || "(no output)", `exit ${code}`));
+        // Keep the footer last so tail-keep truncation retains it.
+        const note =
+          sandboxed && code !== 0 && looksSandboxDenied(out)
+            ? `${out.endsWith("\n") ? "" : "\n"}${SANDBOX_DENIAL_NOTE}`
+            : "";
+        resolve(withFooter((out || "(no output)") + note, `exit ${code}`));
       }
     });
   });
