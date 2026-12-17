@@ -144,7 +144,7 @@ export async function runTurn(
   onEvent: (e: AgentEvent) => void,
   signal?: AbortSignal,
 ): Promise<Message[]> {
-  const system = buildSystemPrompt();
+  const system = buildSystemPrompt(undefined, target.model);
   const window = contextWindow();
   userMessage = expandFileMentions(userMessage);
   const reminder = modeReminder(ctx.getMode());

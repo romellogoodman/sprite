@@ -42,6 +42,10 @@ export function buildEnvironment(cwd: string): string {
   return `\n\nEnvironment:\n- Working directory: ${cwd}\n- Today's date: ${today}`;
 }
 
-export function buildSystemPrompt(cwd: string = process.cwd()): string {
+/**
+ * `model` (optional) selects a per-model-family addition (plan item 27). It may
+ * vary per model, never per turn: a model switch busts the cache anyway.
+ */
+export function buildSystemPrompt(cwd: string = process.cwd(), _model?: string): string {
   return BASE_SYSTEM_PROMPT + buildEnvironment(cwd) + loadProjectContext(cwd);
 }

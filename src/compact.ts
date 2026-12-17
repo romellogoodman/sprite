@@ -146,7 +146,7 @@ export async function compactHistory(
     role: "user",
     content: isSummaryMessage(head[0]) ? SUMMARY_UPDATE_REQUEST : SUMMARY_REQUEST,
   };
-  const system = opts?.system ?? buildSystemPrompt();
+  const system = opts?.system ?? buildSystemPrompt(undefined, target.model);
   // Room for thinking plus the summary; capped so a huge-output model doesn't
   // reserve more than a summary could ever need.
   const maxTokens = Math.min(target.maxOutput ?? 16_000, 32_000);
