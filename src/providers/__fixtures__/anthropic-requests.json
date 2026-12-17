@@ -101,7 +101,7 @@
       },
       {
         "name": "bash",
-        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown.",
+        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown. On macOS commands run in a sandbox: they can read anywhere and use the network, but can only write inside the project, the temp directories and common package caches (npm, pip, cargo, go, etc.). A write elsewhere fails with \"Operation not permitted\" and the result gets a `[sandbox: …]` note.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -116,6 +116,10 @@
             "workdir": {
               "type": "string",
               "description": "Optional directory to run the command in, relative to the current working directory or absolute. Must be an existing directory inside the current project (the git root); anything else is refused. Defaults to the current working directory."
+            },
+            "sandbox": {
+              "type": "boolean",
+              "description": "Default true. Set to false ONLY after a command failed with a `[sandbox: …]` note and you really need the blocked write (e.g. installing something outside the project). The user is asked to approve every unsandboxed command, one at a time, even if similar commands were approved before, so never set it pre-emptively and don't use it to avoid a sandbox error you could fix by writing inside the project."
             }
           },
           "required": [
@@ -355,7 +359,7 @@
       },
       {
         "name": "bash",
-        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown.",
+        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown. On macOS commands run in a sandbox: they can read anywhere and use the network, but can only write inside the project, the temp directories and common package caches (npm, pip, cargo, go, etc.). A write elsewhere fails with \"Operation not permitted\" and the result gets a `[sandbox: …]` note.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -370,6 +374,10 @@
             "workdir": {
               "type": "string",
               "description": "Optional directory to run the command in, relative to the current working directory or absolute. Must be an existing directory inside the current project (the git root); anything else is refused. Defaults to the current working directory."
+            },
+            "sandbox": {
+              "type": "boolean",
+              "description": "Default true. Set to false ONLY after a command failed with a `[sandbox: …]` note and you really need the blocked write (e.g. installing something outside the project). The user is asked to approve every unsandboxed command, one at a time, even if similar commands were approved before, so never set it pre-emptively and don't use it to avoid a sandbox error you could fix by writing inside the project."
             }
           },
           "required": [
@@ -650,7 +658,7 @@
       },
       {
         "name": "bash",
-        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown.",
+        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown. On macOS commands run in a sandbox: they can read anywhere and use the network, but can only write inside the project, the temp directories and common package caches (npm, pip, cargo, go, etc.). A write elsewhere fails with \"Operation not permitted\" and the result gets a `[sandbox: …]` note.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -665,6 +673,10 @@
             "workdir": {
               "type": "string",
               "description": "Optional directory to run the command in, relative to the current working directory or absolute. Must be an existing directory inside the current project (the git root); anything else is refused. Defaults to the current working directory."
+            },
+            "sandbox": {
+              "type": "boolean",
+              "description": "Default true. Set to false ONLY after a command failed with a `[sandbox: …]` note and you really need the blocked write (e.g. installing something outside the project). The user is asked to approve every unsandboxed command, one at a time, even if similar commands were approved before, so never set it pre-emptively and don't use it to avoid a sandbox error you could fix by writing inside the project."
             }
           },
           "required": [
@@ -963,7 +975,7 @@
       },
       {
         "name": "bash",
-        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown.",
+        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown. On macOS commands run in a sandbox: they can read anywhere and use the network, but can only write inside the project, the temp directories and common package caches (npm, pip, cargo, go, etc.). A write elsewhere fails with \"Operation not permitted\" and the result gets a `[sandbox: …]` note.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -978,6 +990,10 @@
             "workdir": {
               "type": "string",
               "description": "Optional directory to run the command in, relative to the current working directory or absolute. Must be an existing directory inside the current project (the git root); anything else is refused. Defaults to the current working directory."
+            },
+            "sandbox": {
+              "type": "boolean",
+              "description": "Default true. Set to false ONLY after a command failed with a `[sandbox: …]` note and you really need the blocked write (e.g. installing something outside the project). The user is asked to approve every unsandboxed command, one at a time, even if similar commands were approved before, so never set it pre-emptively and don't use it to avoid a sandbox error you could fix by writing inside the project."
             }
           },
           "required": [
@@ -1297,7 +1313,7 @@
       },
       {
         "name": "bash",
-        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown.",
+        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown. On macOS commands run in a sandbox: they can read anywhere and use the network, but can only write inside the project, the temp directories and common package caches (npm, pip, cargo, go, etc.). A write elsewhere fails with \"Operation not permitted\" and the result gets a `[sandbox: …]` note.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -1312,6 +1328,10 @@
             "workdir": {
               "type": "string",
               "description": "Optional directory to run the command in, relative to the current working directory or absolute. Must be an existing directory inside the current project (the git root); anything else is refused. Defaults to the current working directory."
+            },
+            "sandbox": {
+              "type": "boolean",
+              "description": "Default true. Set to false ONLY after a command failed with a `[sandbox: …]` note and you really need the blocked write (e.g. installing something outside the project). The user is asked to approve every unsandboxed command, one at a time, even if similar commands were approved before, so never set it pre-emptively and don't use it to avoid a sandbox error you could fix by writing inside the project."
             }
           },
           "required": [

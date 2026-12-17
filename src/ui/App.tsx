@@ -633,6 +633,7 @@ export function App({
           reason={pendingBash.reason}
           description={pendingBash.details?.description}
           workdir={pendingBash.details?.workdir}
+          unsandboxed={pendingBash.details?.unsandboxed}
         />
       ) : pendingWrite ? (
         <WriteConfirm path={pendingWrite.path} />
