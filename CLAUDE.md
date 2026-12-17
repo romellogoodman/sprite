@@ -33,7 +33,7 @@ TypeScript/Node (ESM), `@anthropic-ai/sdk`, `ink`+React for the TUI.
 - `src/session.ts` — JSONL persistence under `~/.config/sprite/sessions/`, cross-session notes under `~/.config/sprite/notes/`
 - `src/config.ts` — API key + per-project bash allowlist
 - `src/completion.ts`, `src/poem.ts` — typeahead matches, spinner phrases
-- `src/probe.ts` — `npm run probe`; model-behavior reports to `docs/probes/` (ported from lca)
+- `src/probe.ts` — `npm run probe`; model-behavior reports to `docs/probes/`
 - `src/ui/theme.ts` — all TUI colors (brand/mode accents/warn) in one place
 - `src/ui/` — Ink/React components
   - `App.tsx` — top-level state, slash commands, event loop wiring; owns the single `accent` color shared by the prompt caret and the status line below the input (renders "plan mode" and, only at 60%+, context %; always one row so it can't jump the layout)
@@ -73,11 +73,6 @@ Bash is spawned with a narrow env whitelist by default (`SAFE_ENV_KEYS` in `tool
 - Tool descriptions are load-bearing — the model reasons from them. Write them with care.
 - The client owns conversation state; resend the full history every turn.
 - No agent framework. If you reach for one, reread the references.
-- **Twin sync**: local-coding-agent (`../local-coding-agent`) is sprite's Ollama twin. The
-  security-critical code is duplicated, not shared — the SSRF guard + private-address
-  ranges, the bash env whitelist (`SAFE_ENV_KEYS`), the config-dir hard refusal, and the
-  untrusted fetch-content footer in `tools.ts`. When touching any of these, check whether
-  the same change belongs in lca, and vice versa. A drift here is a real security risk.
 
 ## References
 

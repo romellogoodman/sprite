@@ -1,8 +1,8 @@
 /**
  * Model-behavior probe: `npm run probe` (optionally `-- --model <id>`).
  *
- * Ported from lca's probe harness. Runs a small battery of real requests
- * against the Anthropic API and records what actually happened — tool-call
+ * Runs a small battery of real requests against the Anthropic API and
+ * records what actually happened — tool-call
  * fidelity, tool-result round trips, thinking behavior, prompt-cache hits,
  * stop_reason at the token cap — so assumptions baked into agent.ts and
  * models.ts can be re-checked whenever a new model or SDK version lands.
