@@ -1,11 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
-import {
-  TOOLS,
-  executeTool,
-  assertReadable,
-  type PermissionMode,
-  type ToolContext,
-} from "./tools.js";
+import { TOOLS, assertReadable, type ToolContext } from "./tools.js";
+import { LoopGuard, runCalls } from "./execute.js";
 import { loadProjectContext } from "./context.js";
 import { buildSystemPrompt, modeReminder } from "./prompt.js";
 import { compactHistory } from "./compact.js";
@@ -13,15 +8,23 @@ import { findModel } from "./models.js";
 import { model } from "./util.js";
 import type { Message, ToolCallBlock } from "./types.js";
 import type { Target } from "./providers/index.js";
-import { RateLimitError, TransientError } from "./providers/errors.js";
+import {
+  ContextOverflowError,
+  ProviderError,
+  RateLimitError,
+  TransientError,
+} from "./providers/errors.js";
+import { isOverflowMessage } from "./providers/overflow.js";
+import { withDiscovery } from "./providers/discover.js";
 
 export { model, DEFAULT_MODEL } from "./util.js";
 export { invalidateProjectContext } from "./context.js";
 export { buildSystemPrompt } from "./prompt.js";
 
-// Approximate context windows for the % indicator, pulled from the shared
-// catalog. Unknown models fall back to 200K so auto-compact errs toward
-// triggering early rather than late.
+/**
+ * @deprecated Use `target.contextWindow` (undefined = unknown). Kept only so
+ * App.tsx compiles until it moves off the global lookup.
+ */
 export function contextWindow(): number {
   return findModel(model())?.contextWindow ?? 200_000;
 }
@@ -53,6 +56,35 @@ export function expandFileMentions(text: string): string {
       return match;
     }
   });
+}
+
+const DEFAULT_OUTPUT = 16_000;
+const MAX_OUTPUT = 32_000;
+const MIN_OUTPUT = 1_024;
+
+/**
+ * Output cap sent as max_tokens. Start from the model's known `maxOutput`
+ * (else 16000), never exceed 32000, and when the context window is known also
+ * stay within a quarter of it (floor 1024) so small local windows leave room
+ * for the prompt. max_tokens is not part of the cached prefix, so this can
+ * vary per model without busting the cache.
+ */
+export function outputBudget(target: Pick<Target, "maxOutput" | "contextWindow">): number {
+  let n = Math.min(target.maxOutput ?? DEFAULT_OUTPUT, MAX_OUTPUT);
+  if (target.contextWindow !== undefined) {
+    n = Math.min(n, Math.max(MIN_OUTPUT, Math.floor(target.contextWindow / 4)));
+  }
+  return n;
+}
+
+// Discovery notices are shown once per process per provider+model.
+const noticed = new Set<string>();
+
+function isOverflow(err: unknown): boolean {
+  return (
+    err instanceof ContextOverflowError ||
+    (err instanceof ProviderError && isOverflowMessage(err.message))
+  );
 }
 
 export type AgentEvent =
@@ -144,9 +176,16 @@ export async function runTurn(
   onEvent: (e: AgentEvent) => void,
   signal?: AbortSignal,
 ): Promise<Message[]> {
+  target = await withDiscovery(target, signal);
   const system = buildSystemPrompt(undefined, target.model);
-  const window = contextWindow();
-  userMessage = expandFileMentions(userMessage);
+  const window = target.contextWindow; // undefined ⇒ auto-compact off
+  if (target.notice) {
+    const key = `${target.providerId ?? target.provider.id}/${target.model}`;
+    if (!noticed.has(key)) {
+      noticed.add(key);
+      onEvent({ type: "notice", text: target.notice });
+    }
+  }
   const reminder = modeReminder(ctx.getMode());
   const firstMessage = reminder
     ? `${userMessage}\n\n<system-reminder>\n${reminder}\n</system-reminder>`
@@ -157,6 +196,13 @@ export async function runTurn(
   let totalIn = 0;
   let totalOut = 0;
   let autoCompacted = false;
+  let overflowRetried = false;
+  const guard = new LoopGuard();
+  const compact = async (pct: number) => {
+    const before = messages.length;
+    messages = await compactHistory(target, messages, signal, { system });
+    onEvent({ type: "compacted", before, after: messages.length, pct });
+  };
 
   while (true) {
     signal?.throwIfAborted();
@@ -165,28 +211,44 @@ export async function runTurn(
     // append on top of the partial text. Connect-time failures (429/529/5xx)
     // land here before any delta, which is the common case worth saving.
     let streamedAny = false;
-    const response = await withRetry(
-      () =>
-        target.provider.stream(
-          {
-            model: target.model,
-            system,
-            messages,
-            tools: TOOLS,
-            maxTokens: 16000,
-            signal,
-          },
-          (e) => {
-            if (e.type !== "text") return;
-            streamedAny = true;
-            onEvent({ type: "text", text: e.delta });
-          },
-        ),
-      () => !streamedAny,
-      (attempt, delayMs, reason) =>
-        onEvent({ type: "retry", attempt, delayMs, reason }),
-      signal,
-    );
+    const request = () =>
+      withRetry(
+        () =>
+          target.provider.stream(
+            {
+              model: target.model,
+              system,
+              messages,
+              tools: TOOLS,
+              maxTokens: outputBudget(target),
+              signal,
+            },
+            (e) => {
+              if (e.type !== "text") return;
+              streamedAny = true;
+              onEvent({ type: "text", text: e.delta });
+            },
+          ),
+        () => !streamedAny,
+        (attempt, delayMs, reason) =>
+          onEvent({ type: "retry", attempt, delayMs, reason }),
+        signal,
+      );
+    let response;
+    try {
+      response = await request();
+    } catch (err) {
+      // Prompt didn't fit: compact once and retry once; a second overflow
+      // (or a failed compaction) surfaces the original error.
+      if (!isOverflow(err) || overflowRetried || streamedAny || signal?.aborted) throw err;
+      overflowRetried = true;
+      try {
+        await compact(100);
+      } catch {
+        throw err;
+      }
+      response = await request();
+    }
 
     const u = response.usage;
     const inputTokens = u ? u.input + u.cacheRead + u.cacheWrite : 0;
@@ -223,31 +285,22 @@ export async function runTurn(
       return messages;
     }
 
-    for (const tc of toolCalls) {
-      signal?.throwIfAborted();
-      let output: string;
-      let isError = false;
-      try {
-        // The adapter couldn't parse these args (cut off by the output
-        // limit, or malformed): never run a guess, tell the model instead.
-        if (tc.argsError) throw new Error(`Tool call not run: ${tc.argsError}`);
-        output = await executeTool(tc.name, tc.args, ctx, signal);
-      } catch (err) {
-        // Don't turn an abort into a tool error that gets fed back to the
-        // model; just let it propagate so the whole turn unwinds.
-        if (signal?.aborted) throw err;
-        output = err instanceof Error ? err.message : String(err);
-        isError = true;
-      }
-      onEvent({ type: "tool_result", id: tc.id, name: tc.name, output, isError });
-      messages.push({
-        role: "toolResult",
-        toolCallId: tc.id,
-        toolName: tc.name,
-        content: output,
-        isError,
-      });
-    }
+    const { stopped } = await runCalls(
+      toolCalls,
+      guard,
+      ctx,
+      (tc, { output, isError }) => {
+        onEvent({ type: "tool_result", id: tc.id, name: tc.name, output, isError });
+        messages.push({
+          role: "toolResult",
+          toolCallId: tc.id,
+          toolName: tc.name,
+          content: output,
+          isError,
+        });
+      },
+      signal,
+    );
 
     onEvent({ type: "checkpoint", messages });
 
@@ -262,13 +315,16 @@ export async function runTurn(
     // user can /compact or /clear from there. A compaction failure also
     // shouldn't throw away the tool work already done — surface the API
     // error on the real call instead.
-    if (!autoCompacted && inputTokens > window * 0.85) {
+    if (stopped) {
+      onEvent({ type: "notice", text: "Stopped: the model kept repeating an identical tool call." });
+      onEvent({ type: "done", durationMs: Date.now() - started, input: totalIn, output: totalOut });
+      return messages;
+    }
+
+    if (window !== undefined && !autoCompacted && inputTokens > window * 0.85) {
       autoCompacted = true;
-      const before = messages.length;
-      const pct = Math.round((100 * inputTokens) / window);
       try {
-        messages = await compactHistory(target, messages, signal);
-        onEvent({ type: "compacted", before, after: messages.length, pct });
+        await compact(Math.round((100 * inputTokens) / window));
       } catch {
         // best effort; keep going with the uncompacted history
       }
