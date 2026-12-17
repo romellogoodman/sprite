@@ -73,7 +73,7 @@ describe("compactHistory", () => {
     assert.equal(seen.length, 1);
     const r = seen[0];
     assert.equal(r.model, "m1");
-    assert.equal(r.system, buildSystemPrompt());
+    assert.equal(r.system, buildSystemPrompt(undefined, "m1")); // same bytes the loop sends for m1
     assert.equal(r.tools, TOOLS);
     assert.equal(r.sideCall, undefined);
     assert.deepEqual(r.messages.slice(0, -1), small);
