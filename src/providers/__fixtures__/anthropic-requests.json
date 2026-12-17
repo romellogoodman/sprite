@@ -58,7 +58,7 @@
       },
       {
         "name": "edit_file",
-        "description": "Edit a file by replacing exact string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
+        "description": "Edit a file by replacing string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If there is no exact match, sprite retries ignoring Unicode lookalikes (smart quotes, dashes, odd spaces) and then trailing whitespace on each line; the retry must also be unique, and the file's original text is what gets replaced. A failed edit shows the closest lines, or says new_str is already present (the edit may already be applied) — re-read the file rather than guessing. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -101,13 +101,21 @@
       },
       {
         "name": "bash",
-        "description": "Run a shell command in the current working directory and return its combined stdout/stderr. Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds).",
+        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown.",
         "input_schema": {
           "type": "object",
           "properties": {
             "command": {
               "type": "string",
               "description": "The shell command to execute."
+            },
+            "description": {
+              "type": "string",
+              "description": "Optional short (5-10 word) summary of what the command does, shown to the user above the command when they are asked to approve it. For the user's benefit only: it never affects permissions or approvals."
+            },
+            "workdir": {
+              "type": "string",
+              "description": "Optional directory to run the command in, relative to the current working directory or absolute. Must be an existing directory inside the current project (the git root); anything else is refused. Defaults to the current working directory."
             }
           },
           "required": [
@@ -304,7 +312,7 @@
       },
       {
         "name": "edit_file",
-        "description": "Edit a file by replacing exact string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
+        "description": "Edit a file by replacing string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If there is no exact match, sprite retries ignoring Unicode lookalikes (smart quotes, dashes, odd spaces) and then trailing whitespace on each line; the retry must also be unique, and the file's original text is what gets replaced. A failed edit shows the closest lines, or says new_str is already present (the edit may already be applied) — re-read the file rather than guessing. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -347,13 +355,21 @@
       },
       {
         "name": "bash",
-        "description": "Run a shell command in the current working directory and return its combined stdout/stderr. Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds).",
+        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown.",
         "input_schema": {
           "type": "object",
           "properties": {
             "command": {
               "type": "string",
               "description": "The shell command to execute."
+            },
+            "description": {
+              "type": "string",
+              "description": "Optional short (5-10 word) summary of what the command does, shown to the user above the command when they are asked to approve it. For the user's benefit only: it never affects permissions or approvals."
+            },
+            "workdir": {
+              "type": "string",
+              "description": "Optional directory to run the command in, relative to the current working directory or absolute. Must be an existing directory inside the current project (the git root); anything else is refused. Defaults to the current working directory."
             }
           },
           "required": [
@@ -591,7 +607,7 @@
       },
       {
         "name": "edit_file",
-        "description": "Edit a file by replacing exact string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
+        "description": "Edit a file by replacing string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If there is no exact match, sprite retries ignoring Unicode lookalikes (smart quotes, dashes, odd spaces) and then trailing whitespace on each line; the retry must also be unique, and the file's original text is what gets replaced. A failed edit shows the closest lines, or says new_str is already present (the edit may already be applied) — re-read the file rather than guessing. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -634,13 +650,21 @@
       },
       {
         "name": "bash",
-        "description": "Run a shell command in the current working directory and return its combined stdout/stderr. Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds).",
+        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown.",
         "input_schema": {
           "type": "object",
           "properties": {
             "command": {
               "type": "string",
               "description": "The shell command to execute."
+            },
+            "description": {
+              "type": "string",
+              "description": "Optional short (5-10 word) summary of what the command does, shown to the user above the command when they are asked to approve it. For the user's benefit only: it never affects permissions or approvals."
+            },
+            "workdir": {
+              "type": "string",
+              "description": "Optional directory to run the command in, relative to the current working directory or absolute. Must be an existing directory inside the current project (the git root); anything else is refused. Defaults to the current working directory."
             }
           },
           "required": [
@@ -896,7 +920,7 @@
       },
       {
         "name": "edit_file",
-        "description": "Edit a file by replacing exact string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
+        "description": "Edit a file by replacing string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If there is no exact match, sprite retries ignoring Unicode lookalikes (smart quotes, dashes, odd spaces) and then trailing whitespace on each line; the retry must also be unique, and the file's original text is what gets replaced. A failed edit shows the closest lines, or says new_str is already present (the edit may already be applied) — re-read the file rather than guessing. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -939,13 +963,21 @@
       },
       {
         "name": "bash",
-        "description": "Run a shell command in the current working directory and return its combined stdout/stderr. Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds).",
+        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown.",
         "input_schema": {
           "type": "object",
           "properties": {
             "command": {
               "type": "string",
               "description": "The shell command to execute."
+            },
+            "description": {
+              "type": "string",
+              "description": "Optional short (5-10 word) summary of what the command does, shown to the user above the command when they are asked to approve it. For the user's benefit only: it never affects permissions or approvals."
+            },
+            "workdir": {
+              "type": "string",
+              "description": "Optional directory to run the command in, relative to the current working directory or absolute. Must be an existing directory inside the current project (the git root); anything else is refused. Defaults to the current working directory."
             }
           },
           "required": [
@@ -1222,7 +1254,7 @@
       },
       {
         "name": "edit_file",
-        "description": "Edit a file by replacing exact string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
+        "description": "Edit a file by replacing string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If there is no exact match, sprite retries ignoring Unicode lookalikes (smart quotes, dashes, odd spaces) and then trailing whitespace on each line; the retry must also be unique, and the file's original text is what gets replaced. A failed edit shows the closest lines, or says new_str is already present (the edit may already be applied) — re-read the file rather than guessing. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -1265,13 +1297,21 @@
       },
       {
         "name": "bash",
-        "description": "Run a shell command in the current working directory and return its combined stdout/stderr. Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds).",
+        "description": "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown.",
         "input_schema": {
           "type": "object",
           "properties": {
             "command": {
               "type": "string",
               "description": "The shell command to execute."
+            },
+            "description": {
+              "type": "string",
+              "description": "Optional short (5-10 word) summary of what the command does, shown to the user above the command when they are asked to approve it. For the user's benefit only: it never affects permissions or approvals."
+            },
+            "workdir": {
+              "type": "string",
+              "description": "Optional directory to run the command in, relative to the current working directory or absolute. Must be an existing directory inside the current project (the git root); anything else is refused. Defaults to the current working directory."
             }
           },
           "required": [

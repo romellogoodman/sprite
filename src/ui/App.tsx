@@ -18,6 +18,7 @@ import {
   bash,
   summarizeInput,
   type BashApproval,
+  type BashDetails,
   type PermissionMode,
   type PlanDecision,
   type Question,
@@ -43,6 +44,7 @@ import { PlanApproval } from "./PlanApproval.js";
 type PendingBash = {
   command: string;
   reason?: string;
+  details?: BashDetails;
   resolve: (a: BashApproval) => void;
 };
 type PendingWrite = {
@@ -159,9 +161,9 @@ export function App({
     trust,
     getMode: () => modeRef.current,
     setMode,
-    confirmBash: (command, reason) =>
+    confirmBash: (command, reason, details) =>
       new Promise<BashApproval>((resolve) => {
-        setPendingBash({ command, reason, resolve });
+        setPendingBash({ command, reason, details, resolve });
       }),
     confirmWrite: (absPath) =>
       new Promise<WriteApproval>((resolve) => {
@@ -594,6 +596,8 @@ export function App({
         <BashConfirm
           command={pendingBash.command}
           reason={pendingBash.reason}
+          description={pendingBash.details?.description}
+          workdir={pendingBash.details?.workdir}
         />
       ) : pendingWrite ? (
         <WriteConfirm path={pendingWrite.path} />

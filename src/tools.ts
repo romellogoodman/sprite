@@ -200,7 +200,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "edit_file",
     description:
-      "Edit a file by replacing exact string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
+      "Edit a file by replacing string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If there is no exact match, sprite retries ignoring Unicode lookalikes (smart quotes, dashes, odd spaces) and then trailing whitespace on each line; the retry must also be unique, and the file's original text is what gets replaced. A failed edit shows the closest lines, or says new_str is already present (the edit may already be applied) — re-read the file rather than guessing. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
     parameters: {
       type: "object",
       properties: {
@@ -238,13 +238,23 @@ export const TOOLS: ToolDef[] = [
   {
     name: "bash",
     description:
-      "Run a shell command in the current working directory and return its combined stdout/stderr. Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds).",
+      "Run a shell command and return its combined stdout/stderr, ending with a footer line like `[exit 0 · 1.3s]` (exit code and wall time; timeouts and kills are reported there too). Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands run in the current working directory unless you pass `workdir`. Prefer `workdir` over `cd dir && cmd`: a command containing shell operators like `&&` always needs the user's confirmation and can't be pre-approved, while a plain command with `workdir` can. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds). Output over 50KB keeps the tail; the full output is saved to a temp file whose path is shown.",
     parameters: {
       type: "object",
       properties: {
         command: {
           type: "string",
           description: "The shell command to execute.",
+        },
+        description: {
+          type: "string",
+          description:
+            "Optional short (5-10 word) summary of what the command does, shown to the user above the command when they are asked to approve it. For the user's benefit only: it never affects permissions or approvals.",
+        },
+        workdir: {
+          type: "string",
+          description:
+            "Optional directory to run the command in, relative to the current working directory or absolute. Must be an existing directory inside the current project (the git root); anything else is refused. Defaults to the current working directory.",
         },
       },
       required: ["command"],
@@ -422,6 +432,13 @@ function capTail(s: string): string {
 }
 
 export type BashApproval = "yes" | "always" | "no";
+/**
+ * Extra context for the bash confirmation prompt. Display-only: `description`
+ * is model-written and untrusted (render as plain text; never feed it to the
+ * allowlist or classifier); `workdir` is the canonical directory the command
+ * will run in, set only when it differs from the cwd.
+ */
+export type BashDetails = { description?: string; workdir?: string };
 /** Same shape as BashApproval; kept as a distinct name for call-site clarity. */
 export type WriteApproval = "yes" | "always" | "no";
 
@@ -437,7 +454,11 @@ export type ToolContext = {
    * is set only in auto mode, when the classifier flagged the command — the
    * UI shows it so the human knows why they're being asked.
    */
-  confirmBash: (command: string, reason?: string) => Promise<BashApproval>;
+  confirmBash: (
+    command: string,
+    reason?: string,
+    details?: BashDetails,
+  ) => Promise<BashApproval>;
   /**
    * Ask the user to approve an out-of-workspace `edit_file` write. The
    * absolute target path is shown so the human can see exactly what's
@@ -521,7 +542,17 @@ export async function executeTool(
       return await editFile(String(input.path), edits, ctx);
     }
     case "bash":
-      return capTail(await runBash(String(input.command), ctx, signal));
+      return capTail(
+        await runBash(
+          String(input.command),
+          ctx,
+          signal,
+          typeof input.description === "string" ? input.description : undefined,
+          typeof input.workdir === "string" && input.workdir !== ""
+            ? input.workdir
+            : undefined,
+        ),
+      );
     case "fetch_url":
       return capTail(await fetchUrl(String(input.url), signal));
     case "ask_user_question": {
@@ -596,12 +627,49 @@ function formatAnswers(answers: QuestionAnswer[]): string {
   return `User answered:\n${lines.join("\n")}`;
 }
 
+/**
+ * Resolve a bash `workdir` through the same confinement as read_file /
+ * list_files (`assertReadable`: canonical, symlink-aware, inside the git
+ * root, never the config dir). Returns the canonical directory — the one we
+ * check is the one we spawn in.
+ */
+function resolveWorkdir(workdir: string): string {
+  const abs = assertReadable(workdir);
+  const real = canonicalPath(abs);
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(real);
+  } catch {
+    throw new Error(`workdir does not exist: ${workdir}`);
+  }
+  if (!st.isDirectory()) throw new Error(`workdir is not a directory: ${workdir}`);
+  return real;
+}
+
+/** Model-written, so strip control chars (ANSI/newlines can't spoof the prompt) and cap length. */
+function cleanDescription(d?: string): string | undefined {
+  const t = d
+    ?.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+    .trim()
+    .slice(0, 200);
+  return t ? t : undefined;
+}
+
 async function runBash(
   command: string,
   ctx: ToolContext,
   signal?: AbortSignal,
+  description?: string,
+  workdir?: string,
 ): Promise<string> {
-  const run = () => bash(command, signal, resolveBashEnv(ctx.trust));
+  // Validated before any prompt, so a refused workdir never reaches the
+  // human as an approvable command. The allowlist (keyed by process cwd) and
+  // its prefix matching are untouched: workdir only changes the spawn dir,
+  // and only within the workspace.
+  const cwd = workdir === undefined ? undefined : resolveWorkdir(workdir);
+  const shownDir =
+    cwd !== undefined && cwd !== canonicalPath(process.cwd()) ? cwd : undefined;
+  const run = () => bash(command, signal, resolveBashEnv(ctx.trust), cwd);
 
   // --trust, or an already-"always"-approved prefix: run, no questions,
   // no classifier call. This path is identical in every mode.
@@ -622,7 +690,10 @@ async function runBash(
     reason = verdict.reason;
   }
 
-  const choice = await ctx.confirmBash(command, reason);
+  const choice = await ctx.confirmBash(command, reason, {
+    description: cleanDescription(description),
+    workdir: shownDir,
+  });
   if (choice === "no") {
     throw new Error("Command denied by user.");
   }
@@ -752,6 +823,7 @@ async function editFile(
   // Locate every edit against the *original* content so later edits can't
   // accidentally match text an earlier edit inserted. Validate up front; if
   // any edit fails, nothing is written.
+  const fuzzyNotes = new Set<string>();
   const located = edits.map((e, i) => {
     const oldStr = toLF(e.old_str);
     const newStr = toLF(e.new_str);
@@ -761,17 +833,17 @@ async function editFile(
         `edit ${n}: file ${relPath} already exists; provide a non-empty old_str to edit it.`,
       );
     }
-    const occurrences = content.split(oldStr).length - 1;
-    if (occurrences === 0) {
-      throw new Error(`edit ${n}: old_str not found in ${relPath}`);
-    }
-    if (occurrences > 1) {
+    const m = locateMatch(content, oldStr, newStr);
+    if (m.kind === "ambiguous") {
       throw new Error(
-        `edit ${n}: old_str matched ${occurrences} times in ${relPath}; provide a more specific string.`,
+        `edit ${n}: old_str matched ${m.count} times in ${relPath}${m.how ? ` (${m.how})` : ""}; provide a more specific string.`,
       );
     }
-    const start = content.indexOf(oldStr);
-    return { start, end: start + oldStr.length, oldStr, newStr, n };
+    if (m.kind === "missing") {
+      throw new Error(`edit ${n}: old_str not found in ${relPath}${m.hint}`);
+    }
+    if (m.how) fuzzyNotes.add(m.how);
+    return { start: m.start, end: m.end, newStr, n };
   });
 
   located.sort((a, b) => a.start - b.start);
@@ -795,17 +867,193 @@ async function editFile(
   fs.writeFileSync(abs, out, "utf8");
 
   const diffs = located
-    .map((l) => renderDiff(content, l.oldStr, l.newStr))
+    .map((l) => renderDiff(content, l.start, l.end, l.newStr))
     .join("\n  \u22ee\n");
   const header =
     edits.length === 1 ? `Edited ${relPath}` : `Edited ${relPath} (${edits.length} edits)`;
-  return `${header}\n${diffs}`;
+  const note = fuzzyNotes.size
+    ? ` [matched after ${[...fuzzyNotes].join(" and ")}]`
+    : "";
+  return `${header}${note}\n${diffs}`;
 }
 
-function renderDiff(content: string, oldStr: string, newStr: string): string {
+// ---- forgiving matching for edit_file --------------------------------------
+
+type Match =
+  | { kind: "ok"; start: number; end: number; how?: string }
+  | { kind: "ambiguous"; count: number; how?: string }
+  | { kind: "missing"; hint: string };
+
+function indicesOf(hay: string, needle: string): number[] {
+  const out: number[] = [];
+  if (needle === "") return out;
+  for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + 1)) {
+    out.push(i);
+  }
+  return out;
+}
+
+const UNI_MAP: Record<string, string> = {};
+for (const c of "\u2018\u2019\u201A\u201B\u2032") UNI_MAP[c] = "'";
+for (const c of "\u201C\u201D\u201E\u201F\u2033") UNI_MAP[c] = '"';
+for (const c of "\u2010\u2011\u2012\u2013\u2014\u2015\u2212") UNI_MAP[c] = "-";
+for (const c of "\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u202F\u205F\u3000")
+  UNI_MAP[c] = " ";
+
+/**
+ * Normalise for matching: NFC, smart quotes -> ASCII, dashes -> "-", odd
+ * spaces -> " ". Returns, per output char, the span of the original text it
+ * came from so a match can be mapped back and the *original* text replaced.
+ */
+function normalizeWithMap(s: string): { text: string; from: number[]; to: number[] } {
+  let text = "";
+  const from: number[] = [];
+  const to: number[] = [];
+  // A cluster is a base char plus its combining marks, so NFC can compose them.
+  const re = /[^\p{M}]\p{M}*|\p{M}+/gsu;
+  for (const m of s.matchAll(re)) {
+    const start = m.index!;
+    const end = start + m[0].length;
+    for (const ch of m[0].normalize("NFC")) {
+      const mapped = UNI_MAP[ch] ?? ch;
+      text += mapped;
+      for (let k = 0; k < mapped.length; k++) {
+        from.push(start);
+        to.push(end);
+      }
+    }
+  }
+  return { text, from, to };
+}
+
+const rtrim = (l: string) => l.replace(/[ \t\f\v\u00A0\u2000-\u200A\u202F\u205F\u3000]+$/, "");
+
+/**
+ * Find old_str in content (both LF). Exact first; then a Unicode-normalised
+ * match; then a line-wise match ignoring trailing whitespace. Every stage
+ * must produce a unique match; the span returned is in the original text.
+ */
+function locateMatch(content: string, oldStr: string, newStr: string): Match {
+  const exact = indicesOf(content, oldStr);
+  if (exact.length === 1) {
+    return { kind: "ok", start: exact[0], end: exact[0] + oldStr.length };
+  }
+  if (exact.length > 1) return { kind: "ambiguous", count: exact.length };
+
+  // (a) Unicode-normalised.
+  const nc = normalizeWithMap(content);
+  const no = normalizeWithMap(oldStr).text;
+  const uni = indicesOf(nc.text, no);
+  if (uni.length === 1) {
+    return {
+      kind: "ok",
+      start: nc.from[uni[0]],
+      end: nc.to[uni[0] + no.length - 1],
+      how: "unicode normalisation",
+    };
+  }
+  if (uni.length > 1) {
+    return { kind: "ambiguous", count: uni.length, how: "after unicode normalisation" };
+  }
+
+  // (b) Line-wise, ignoring trailing whitespace on each line.
+  const cLines = content.split("\n");
+  const oLines = oldStr.split("\n");
+  const trailingNL = oLines.length > 1 && oLines[oLines.length - 1] === "";
+  if (trailingNL) oLines.pop();
+  const oTrim = oLines.map(rtrim);
+  const cTrim = cLines.map(rtrim);
+  const hits: number[] = [];
+  for (let i = 0; oLines.length > 0 && i + oLines.length <= cLines.length; i++) {
+    let ok = true;
+    for (let j = 0; j < oLines.length; j++) {
+      if (cTrim[i + j] !== oTrim[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) hits.push(i);
+  }
+  if (hits.length === 1) {
+    const i = hits[0];
+    const offsets: number[] = [];
+    let off = 0;
+    for (const l of cLines) {
+      offsets.push(off);
+      off += l.length + 1;
+    }
+    const last = i + oLines.length - 1;
+    let end = offsets[last] + cLines[last].length;
+    if (trailingNL && end < content.length) end += 1; // swallow that line's "\n"
+    return { kind: "ok", start: offsets[i], end, how: "ignoring trailing whitespace" };
+  }
+  if (hits.length > 1) {
+    return { kind: "ambiguous", count: hits.length, how: "ignoring trailing whitespace" };
+  }
+
+  return { kind: "missing", hint: missHint(content, cLines, oLines, newStr) };
+}
+
+function bigrams(s: string): Map<string, number> {
+  const m = new Map<string, number>();
+  for (let i = 0; i < s.length - 1; i++) {
+    const g = s.slice(i, i + 2);
+    m.set(g, (m.get(g) ?? 0) + 1);
+  }
+  return m;
+}
+
+/** Dice coefficient on character bigrams; 1 = identical. */
+function lineSimilarity(a: string, b: string): number {
+  a = a.trim();
+  b = b.trim();
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const ba = bigrams(a);
+  const bb = bigrams(b);
+  let hit = 0;
+  for (const [g, n] of ba) hit += Math.min(n, bb.get(g) ?? 0);
+  return (2 * hit) / (a.length - 1 + (b.length - 1));
+}
+
+/** Short hint for a miss: "already applied", or the closest lines with numbers. */
+function missHint(
+  content: string,
+  cLines: string[],
+  oLines: string[],
+  newStr: string,
+): string {
+  if (newStr.trim() !== "" && content.includes(newStr)) {
+    return "; new_str is already present in the file — this edit may already be applied.";
+  }
+  const probe = oLines.slice(0, 20); // bound the cost on huge old_str
+  if (probe.every((l) => l.trim() === "")) return "";
+  let best = -1;
+  let bestScore = 0;
+  const span = Math.min(probe.length, cLines.length);
+  for (let i = 0; i + span <= cLines.length; i++) {
+    let sc = 0;
+    for (let j = 0; j < span; j++) sc += lineSimilarity(cLines[i + j], probe[j]);
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = i;
+    }
+  }
+  if (best < 0 || bestScore / span < 0.4) return "";
+  const lo = Math.max(0, best - 1);
+  const hi = Math.min(cLines.length, best + span + 1, lo + 12);
+  const w = String(hi).length;
+  const shown = cLines
+    .slice(lo, hi)
+    .map((l, k) => `${String(lo + k + 1).padStart(w)} │ ${l.length > 160 ? l.slice(0, 160) + "…" : l}`);
+  return `. Closest lines (${lo + 1}-${hi}):\n${shown.join("\n")}`;
+}
+
+function renderDiff(content: string, start0: number, end0: number, newStr: string): string {
   const CTX = 2;
   const fileLines = content.split("\n");
-  const idx = content.indexOf(oldStr);
+  const oldStr = content.slice(start0, end0);
+  const idx = start0;
   const start = content.slice(0, idx).split("\n").length; // 1-based
   const oldLines = oldStr.split("\n");
   const newLines = newStr.split("\n");
@@ -1098,10 +1346,17 @@ export function bash(
   command: string,
   signal?: AbortSignal,
   env?: NodeJS.ProcessEnv,
+  cwd?: string,
 ): Promise<string> {
   signal?.throwIfAborted();
+  const t0 = Date.now();
+  const took = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;
+  // Footer is the last line so tail-keep truncation can't drop it.
+  const withFooter = (body: string, status: string) =>
+    `${body}${body.endsWith("\n") ? "" : "\n"}[${status} \u00b7 ${took()}]`;
   return new Promise((resolve, reject) => {
     const child = spawn(command, {
+      cwd,
       shell: true,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
@@ -1142,13 +1397,25 @@ export function bash(
       if (killedBy === "aborted") {
         reject(new DOMException("bash aborted", "AbortError"));
       } else if (killedBy) {
-        reject(new Error(`killed (${killedBy})\n${out || "(no output)"}`));
+        reject(
+          new Error(
+            withFooter(
+              `killed (${killedBy})\n${out ? capTail(out) : "(no output)"}`,
+              `killed: ${killedBy}`,
+            ),
+          ),
+        );
       } else if (sig) {
-        reject(new Error(`killed by ${sig}\n${out || "(no output)"}`));
-      } else if (code !== 0) {
-        resolve(`[exit ${code}]\n${out || "(no output)"}`);
+        reject(
+          new Error(
+            withFooter(
+              `killed by ${sig}\n${out ? capTail(out) : "(no output)"}`,
+              `killed: ${sig}`,
+            ),
+          ),
+        );
       } else {
-        resolve(out || "(no output)");
+        resolve(withFooter(out || "(no output)", `exit ${code}`));
       }
     });
   });
