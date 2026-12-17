@@ -11,9 +11,10 @@ import {
 } from "../agent.js";
 import { compactHistory } from "../compact.js";
 import { classifyCommand } from "../classify.js";
-import { resolveTarget } from "../providers/index.js";
+import { resolveTarget, missingKey, parseSpec } from "../providers/index.js";
 import { resolveCommand, listCommands } from "../commands.js";
 import { MODELS } from "../models.js";
+import path from "node:path";
 import {
   bash,
   summarizeInput,
@@ -28,7 +29,7 @@ import {
 } from "../tools.js";
 import { startSession, loadLastSession, type Session } from "../session.js";
 import { poem } from "../poem.js";
-import { loadApiKey, saveApiKey, clearApiKey } from "../config.js";
+import { saveKey, clearKey } from "../config.js";
 import { PromptInput } from "./PromptInput.js";
 import { BRAND, PLAN_ACCENT, AUTO_ACCENT, WARN } from "./theme.js";
 import { Header } from "./Header.js";
@@ -72,7 +73,16 @@ export function App({
   resume?: boolean;
 }) {
   const { exit } = useApp();
-  const [apiKey, setApiKey] = useState<string | undefined>(() => loadApiKey());
+  // Which provider (if any) needs a key it doesn't have. Recomputed on login,
+  // logout and model switch — not per render (it reads config from disk).
+  const checkKey = () => {
+    try {
+      return missingKey(model());
+    } catch {
+      return undefined; // bad spec/providers.json: surfaced when a turn starts
+    }
+  };
+  const [needKey, setNeedKey] = useState(checkKey);
   const [input, setInput] = useState("");
   // `busy` drives rendering; `busyRef` is what handleSubmit reads so the
   // queue check isn't stale inside the long-lived async closure.
@@ -146,6 +156,11 @@ export function App({
   // the env var, which React doesn't track on its own).
   const [, setModelTick] = useState(0);
   const [session, setSession] = useState<Session>(() => startSession());
+  // Stable per-session id for providers' prompt-cache keys. The session file
+  // name is unique per session; sessionRef lets the long-lived toolCtx see it.
+  const sessionIdOf = (s: Session) => path.basename(s.file, ".jsonl");
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
   const abortRef = useRef<AbortController | null>(null);
   const queuedRef = useRef<string | null>(null);
   const [queued, setQueuedState] = useState<string | null>(null);
@@ -175,7 +190,7 @@ export function App({
     // to the confirmation prompt.
     classifyBash: (command, signal) =>
       classifyCommand(
-        resolveTarget(model(), { apiKey: loadApiKey()! }),
+        resolveTarget(model(), { sessionId: sessionIdOf(sessionRef.current) }),
         command,
         process.cwd(),
         signal,
@@ -244,6 +259,7 @@ export function App({
 
   const pickModel = (id: string) => {
     process.env.SPRITE_MODEL = id;
+    setNeedKey(checkKey());
     setModelPickerOpen(false);
     setModelTick((t) => t + 1);
     push({
@@ -319,12 +335,14 @@ export function App({
     { isActive: pendingNote !== null },
   );
 
-  if (!apiKey) {
+  if (needKey) {
     return (
       <Login
+        provider={needKey.provider}
+        envVar={needKey.envVar}
         onLogin={(key) => {
-          saveApiKey(key);
-          setApiKey(key);
+          saveKey(needKey.provider, key);
+          setNeedKey(checkKey());
         }}
       />
     );
@@ -408,7 +426,7 @@ export function App({
       push({ kind: "user", text: "/compact" });
       try {
         const before = history.length;
-        const compacted = await compactHistory(resolveTarget(model(), { apiKey }), history);
+        const compacted = await compactHistory(resolveTarget(model(), { sessionId: sessionIdOf(session) }), history);
         setHistory(compacted);
         setContextUsed(0);
         session.save(compacted);
@@ -469,8 +487,12 @@ export function App({
     }
 
     if (text === "/logout") {
-      clearApiKey();
-      setApiKey(undefined);
+      try {
+        clearKey(parseSpec(model()).provider);
+      } catch {
+        // unparseable spec: nothing to forget
+      }
+      setNeedKey(checkKey());
       setLines([]);
       setHistory([]);
       return;
@@ -484,15 +506,28 @@ export function App({
     // Allow a direct pick: /model <id> skips the picker UI.
     if (text.startsWith("/model ")) {
       const id = text.slice(7).trim();
-      const picked = MODELS.find((m) => m.id === id || m.id.endsWith(id));
-      if (!picked) {
-        push({
-          kind: "error",
-          text: `Unknown model "${id}". Run /model to see the list.`,
-        });
-        return;
+      // `provider/model` goes through as typed (any model id the provider
+      // accepts); a bare id is a Claude model, matched loosely against the catalog.
+      let spec = id;
+      if (!id.includes("/")) {
+        const picked = MODELS.find((m) => m.id === id || m.id.endsWith(id));
+        if (!picked) {
+          push({
+            kind: "error",
+            text: `Unknown model "${id}". Run /model to see the list, or use provider/model.`,
+          });
+          return;
+        }
+        spec = picked.id;
+      } else {
+        try {
+          parseSpec(spec);
+        } catch (err) {
+          push({ kind: "error", text: err instanceof Error ? err.message : String(err) });
+          return;
+        }
       }
-      pickModel(picked.id);
+      pickModel(spec);
       return;
     }
 
@@ -527,7 +562,7 @@ export function App({
     abortRef.current = controller;
     try {
       const newHistory = await runTurn(
-        resolveTarget(model(), { apiKey }),
+        resolveTarget(model(), { sessionId: sessionIdOf(session) }),
         history,
         message,
         toolCtx,

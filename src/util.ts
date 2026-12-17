@@ -1,4 +1,4 @@
-export const DEFAULT_MODEL = "claude-haiku-4-5";
+export const DEFAULT_MODEL = "claude-haiku-5-5";
 
 // Read lazily so --model (which sets the env var after module import) is seen.
 export function model(): string {
