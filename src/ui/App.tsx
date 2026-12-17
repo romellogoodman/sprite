@@ -29,7 +29,7 @@ import {
 } from "../tools.js";
 import { startSession, loadLastSession, type Session } from "../session.js";
 import { poem } from "../poem.js";
-import { saveKey, clearKey, loadProviders } from "../config.js";
+import { clearKey, loadProviders } from "../config.js";
 import { PromptInput } from "./PromptInput.js";
 import { BRAND, AUTO_ACCENT, WARN } from "./theme.js";
 import { Header } from "./Header.js";
@@ -38,7 +38,6 @@ import { BashConfirm } from "./BashConfirm.js";
 import { WriteConfirm } from "./WriteConfirm.js";
 import { NoteConfirm } from "./NoteConfirm.js";
 import { ModelPicker } from "./ModelPicker.js";
-import { Login } from "./Login.js";
 import { ProviderLogin } from "./ProviderLogin.js";
 import { QuestionPrompt } from "./QuestionPrompt.js";
 
@@ -279,6 +278,17 @@ export function App({
     };
   }, [modelTick, needKey]);
 
+  // No key for the current model's provider: say so and point at /login,
+  // rather than taking over the screen with a key prompt (which would also
+  // swallow whatever the user types next as the "key").
+  useEffect(() => {
+    if (!needKey) return;
+    push({
+      kind: "notice",
+      text: `No API key for ${needKey.provider}. Run /login to pick a provider and add a key${needKey.envVar ? ` (or set ${needKey.envVar})` : ""}.`,
+    });
+  }, [needKey?.provider]);
+
   useEffect(() => {
     if (!busy) return;
     setElapsed(0);
@@ -346,18 +356,6 @@ export function App({
     { isActive: pendingNote !== null },
   );
 
-  if (needKey) {
-    return (
-      <Login
-        provider={needKey.provider}
-        envVar={needKey.envVar}
-        onLogin={(key) => {
-          saveKey(needKey.provider, key);
-          setNeedKey(checkKey());
-        }}
-      />
-    );
-  }
 
   const handleEvent = (e: AgentEvent) => {
     if (e.type === "text") {

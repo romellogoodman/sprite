@@ -40,7 +40,7 @@ export class MissingKeyError extends AuthError {
   constructor(provider: string, envVar?: string) {
     super(
       `No API key for provider "${provider}".` +
-        (envVar ? ` Set ${envVar} or run \`sprite\` interactively to log in.` : ""),
+        ` Run /login to add one${envVar ? ` (or set ${envVar})` : ""}.`,
     );
     this.provider = provider;
     this.envVar = envVar;

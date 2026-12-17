@@ -93,7 +93,7 @@ export async function executePrint(prompt: string, trust: boolean, opts: PrintOp
     if (e instanceof MissingKeyError) {
       return fail(
         `No API key for provider "${e.provider}".` +
-          (e.envVar ? ` Set ${e.envVar}, or run \`sprite\` interactively to log in.` : ""),
+          ` Run \`sprite\` and use /login to add one${e.envVar ? ` (or set ${e.envVar})` : ""}.`,
       );
     }
     return fail(e instanceof Error ? e.message : String(e));

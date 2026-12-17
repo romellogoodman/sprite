@@ -71,8 +71,8 @@ TypeScript/Node (ESM), `@anthropic-ai/sdk` (Anthropic adapter only; the OpenAI-s
   - `Markdown.tsx` — marked→Ink renderer for assistant text
   - `PromptInput.tsx` — input: cursor, history, bracketed paste
   - `Header.tsx` — frozen masthead, no live props. Rendered once as item 0 of the transcript `<Static>` so it prints at the top and scrolls away. Do NOT add live state here (context %, mode) — Ink would repaint it every turn and it'd walk down the page; live status belongs in `App.tsx` below the input
-  - `ProviderLogin.tsx` — `/login` state machine (provider → credentials → check → model); `CredentialPrompt.tsx` — masked key input shared with first-run `Login.tsx`
-  - `BashConfirm.tsx`, `WriteConfirm.tsx`, `NoteConfirm.tsx`, `Login.tsx`, `ModelPicker.tsx`, `QuestionPrompt.tsx`
+  - `ProviderLogin.tsx` — `/login` state machine (provider → credentials → check → model); `CredentialPrompt.tsx` — its masked key input. There is no startup key screen: a missing key is a notice pointing at `/login`
+  - `BashConfirm.tsx`, `WriteConfirm.tsx`, `NoteConfirm.tsx`, `ModelPicker.tsx`, `QuestionPrompt.tsx`
 
 See README.md for user-facing flags and commands.
 
