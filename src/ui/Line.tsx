@@ -1,5 +1,6 @@
 import { Box, Text } from "ink";
 import { Markdown } from "./Markdown.js";
+import { WARN } from "./theme.js";
 
 export type DisplayLine =
   | { kind: "user"; text: string }
@@ -12,7 +13,8 @@ export type DisplayLine =
       output?: string;
       isError?: boolean;
     }
-  | { kind: "error"; text: string };
+  | { kind: "error"; text: string }
+  | { kind: "notice"; text: string };
 
 export function Line({
   line,
@@ -52,6 +54,12 @@ export function Line({
         </Box>
       );
     }
+    case "notice":
+      return (
+        <Box marginTop={1}>
+          <Text color={WARN}>⚠ {line.text}</Text>
+        </Box>
+      );
     case "error":
       return (
         <Box marginTop={1}>

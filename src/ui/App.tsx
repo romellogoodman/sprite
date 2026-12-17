@@ -6,12 +6,13 @@ import {
   runTurn,
   invalidateProjectContext,
   model,
-  contextWindow,
   type AgentEvent,
 } from "../agent.js";
 import { compactHistory } from "../compact.js";
 import { classifyCommand } from "../classify.js";
-import { resolveTarget, missingKey, parseSpec } from "../providers/index.js";
+import { resolveTarget, missingKey, parseSpec, type Cost } from "../providers/index.js";
+import { withDiscovery } from "../providers/discover.js";
+import { usageCost, formatCost } from "../cost.js";
 import { resolveCommand, listCommands } from "../commands.js";
 import { MODELS } from "../models.js";
 import path from "node:path";
@@ -154,7 +155,13 @@ export function App({
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   // Re-render when the model changes so the header reflects it (model() reads
   // the env var, which React doesn't track on its own).
-  const [, setModelTick] = useState(0);
+  const [modelTick, setModelTick] = useState(0);
+  // What the current model's target says about its window and prices (after
+  // discovery). Unknown window ⇒ no context %; no cost ⇒ no dollar figure.
+  const [info, setInfo] = useState<{ contextWindow?: number; cost?: Cost }>({});
+  const infoRef = useRef(info);
+  infoRef.current = info;
+  const [sessionCost, setSessionCost] = useState<number | null>(null);
   const [session, setSession] = useState<Session>(() => startSession());
   // Stable per-session id for providers' prompt-cache keys. The session file
   // name is unique per session; sessionRef lets the long-lived toolCtx see it.
@@ -268,6 +275,25 @@ export function App({
     });
   };
 
+  // Resolve the window/prices for the current model; discovery is cached, so
+  // this costs one probe per model per process. Failures leave it unknown.
+  useEffect(() => {
+    let live = true;
+    const ac = new AbortController();
+    (async () => {
+      try {
+        const t = await withDiscovery(resolveTarget(model()), ac.signal);
+        if (live) setInfo({ contextWindow: t.contextWindow, cost: t.cost });
+      } catch {
+        if (live) setInfo({});
+      }
+    })();
+    return () => {
+      live = false;
+      ac.abort();
+    };
+  }, [modelTick, needKey]);
+
   useEffect(() => {
     if (!busy) return;
     setElapsed(0);
@@ -367,6 +393,10 @@ export function App({
     } else if (e.type === "usage") {
       setTokens((t) => ({ in: t.in + e.input, out: t.out + e.output }));
       setContextUsed(e.input);
+      const c = infoRef.current.cost;
+      if (c) setSessionCost((prev) => (prev ?? 0) + usageCost(c, e));
+    } else if (e.type === "notice") {
+      push({ kind: "notice", text: e.text });
     } else if (e.type === "compacted") {
       push({
         kind: "assistant",
@@ -411,6 +441,7 @@ export function App({
       setLines([]);
       setHistory([]);
       setContextUsed(0);
+      setSessionCost(null);
       invalidateProjectContext();
       setSession(startSession());
       return;
@@ -596,10 +627,13 @@ export function App({
         : busy
           ? "gray"
           : BRAND;
-  const pct = Math.round((100 * contextUsed) / contextWindow());
+  const pct = info.contextWindow
+    ? Math.round((100 * contextUsed) / info.contextWindow)
+    : 0;
   const status = [
     mode === "plan" ? "plan mode" : mode === "auto" ? "auto mode" : null,
     pct >= 60 ? `${pct}% context` : null,
+    sessionCost !== null ? formatCost(sessionCost) : null,
   ]
     .filter(Boolean)
     .join(" · ");
