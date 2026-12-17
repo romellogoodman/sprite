@@ -254,3 +254,44 @@ export function loadLastSession(cwd: string = process.cwd()): Message[] {
   }
   return messages;
 }
+
+function latestSessionFile(cwd: string): string | null {
+  const dir = sessionDir(cwd);
+  let files: string[];
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).sort();
+  } catch {
+    return null;
+  }
+  const last = files[files.length - 1];
+  return last ? path.join(dir, last) : null;
+}
+
+/**
+ * Fork the latest session for this cwd: copy its JSONL byte-for-byte to a new
+ * session file and return the copy's path (null if there is no session). The
+ * copy gets a fresh timestamped name that sorts after every existing file, so
+ * `loadLastSession` picks it up and the original is never written again.
+ */
+export function forkLatestSession(cwd: string = process.cwd()): string | null {
+  const src = latestSessionFile(cwd);
+  if (!src) return null;
+  const dir = path.dirname(src);
+  let name = `${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`;
+  // Same-millisecond collision with the source: bump until it sorts later.
+  while (name <= path.basename(src) || fs.existsSync(path.join(dir, name))) {
+    name = `${new Date(Date.now() + 1).toISOString().replace(/[:.]/g, "-")}-fork.jsonl`;
+    if (name <= path.basename(src)) name = path.basename(src).replace(/\.jsonl$/, "-fork.jsonl");
+  }
+  const dest = path.join(dir, name);
+  fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL);
+  fs.chmodSync(dest, 0o600);
+  return dest;
+}
+
+/** Write `history` to `file` as a full v2 snapshot (used to persist a forked headless run). */
+export function writeSessionFile(file: string, history: Message[]): void {
+  const body =
+    SESSION_HEADER + "\n" + (history.length === 0 ? "" : history.map((m) => JSON.stringify(m)).join("\n") + "\n");
+  fs.writeFileSync(file, body, { mode: 0o600 });
+}

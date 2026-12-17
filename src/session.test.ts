@@ -250,3 +250,24 @@ describe("sanitizeNote", () => {
     assert.equal(sanitizeNote("\x1b[2K\x07\r\n"), "");
   });
 });
+
+describe("forkLatestSession", () => {
+  test("copies the latest session to a newer file and leaves the original alone", async () => {
+    const { forkLatestSession } = await import("./session.js");
+    const s = startSession(cwd);
+    const msgs: Message[] = [{ role: "user", content: "hi" }];
+    s.save(msgs);
+    const before = fs.readFileSync(s.file, "utf8");
+    const copy = forkLatestSession(cwd);
+    assert.ok(copy && copy !== s.file);
+    assert.equal(fs.readFileSync(copy, "utf8"), before);
+    assert.equal(fs.readFileSync(s.file, "utf8"), before);
+    assert.ok(path.basename(copy) > path.basename(s.file));
+    assert.deepEqual(loadLastSession(cwd).slice(0, 1), msgs);
+  });
+
+  test("returns null when there is no session", async () => {
+    const { forkLatestSession } = await import("./session.js");
+    assert.equal(forkLatestSession(cwd), null);
+  });
+});
