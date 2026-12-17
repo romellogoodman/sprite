@@ -154,7 +154,11 @@ export async function compactHistory(
   let resp;
   for (let step = -1; ; step++) {
     const fraction = step < 0 ? 0 : PRUNE_LADDER[step];
-    const base = fraction > 0 ? pruneToolResults(head, fraction) : head;
+    // Summarize the *whole* history, not just `head`: [...history, request]
+    // is exactly the prefix the last loop request cached, so the summary call
+    // re-reads it from cache. The tail is still kept verbatim below; the small
+    // overlap costs far less than an uncached read of the head.
+    const base = fraction > 0 ? pruneToolResults(history, fraction) : history;
     try {
       resp = await target.provider.stream(
         {
