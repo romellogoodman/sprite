@@ -9,6 +9,8 @@ import fs from "node:fs";
 import http from "node:http";
 import { runTurn } from "../agent.js";
 import { headlessContext } from "../tools.js";
+import type { Message } from "../types.js";
+import { resolveTarget } from "./index.js";
 
 // --- canned SSE -------------------------------------------------------------
 
@@ -116,9 +118,9 @@ process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as { port
 const ctx = headlessContext();
 const events: string[] = [];
 // The one place that knows how to call the loop.
-const drive = (history: any[], msg: string) =>
+const drive = (history: Message[], msg: string) =>
   runTurn(
-    "sk-ant-test",
+    resolveTarget(process.env.SPRITE_MODEL!, { apiKey: "sk-ant-test" }),
     history,
     msg,
     ctx,

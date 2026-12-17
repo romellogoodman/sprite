@@ -3,68 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type Anthropic from "@anthropic-ai/sdk";
-import { withCacheMarker, expandFileMentions } from "./agent.js";
-
-describe("withCacheMarker", () => {
-  test("empty history passes through", () => {
-    assert.deepEqual(withCacheMarker([]), []);
-  });
-
-  test("wraps string content into a cached text block", () => {
-    const msgs: Anthropic.MessageParam[] = [{ role: "user", content: "hi" }];
-    const out = withCacheMarker(msgs);
-    assert.deepEqual(out[0].content, [
-      { type: "text", text: "hi", cache_control: { type: "ephemeral" } },
-    ]);
-    // Original untouched.
-    assert.equal(msgs[0].content, "hi");
-  });
-
-  test("marks only the final block of the final message", () => {
-    const msgs: Anthropic.MessageParam[] = [
-      { role: "user", content: "first" },
-      {
-        role: "user",
-        content: [
-          { type: "tool_result", tool_use_id: "a", content: "one" },
-          { type: "tool_result", tool_use_id: "b", content: "two" },
-        ],
-      },
-    ];
-    const out = withCacheMarker(msgs);
-    assert.equal(out[0].content, "first"); // earlier message untouched
-    const blocks = out[1].content as Anthropic.ToolResultBlockParam[];
-    assert.equal((blocks[0] as { cache_control?: unknown }).cache_control, undefined);
-    assert.deepEqual((blocks[1] as { cache_control?: unknown }).cache_control, {
-      type: "ephemeral",
-    });
-  });
-
-  test("skips the marker when the tail block is thinking", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [{ type: "thinking", thinking: "hmm", signature: "s" }],
-      },
-    ] as Anthropic.MessageParam[];
-    const out = withCacheMarker(msgs);
-    const block = (out[0].content as unknown as Array<Record<string, unknown>>)[0];
-    assert.equal(block.cache_control, undefined);
-  });
-
-  test("does not mutate the stored history", () => {
-    const msgs: Anthropic.MessageParam[] = [
-      {
-        role: "user",
-        content: [{ type: "tool_result", tool_use_id: "a", content: "x" }],
-      },
-    ];
-    const snapshot = JSON.stringify(msgs);
-    withCacheMarker(msgs);
-    assert.equal(JSON.stringify(msgs), snapshot);
-  });
-});
+import { expandFileMentions, runTurn } from "./agent.js";
+import { headlessContext } from "./tools.js";
+import { RateLimitError, ProviderError } from "./providers/errors.js";
+import { compactHistory } from "./compact.js";
+import { classifyCommand } from "./classify.js";
+import type { Provider, StreamRequest } from "./providers/types.js";
+import type { AssistantMessage } from "./types.js";
 
 describe("expandFileMentions", () => {
   test("expands an existing file inside the workspace", () => {
@@ -99,5 +44,91 @@ describe("expandFileMentions", () => {
       expandFileMentions("email me@example.com about @nonexistent-file-xyz"),
       "email me@example.com about @nonexistent-file-xyz",
     );
+  });
+});
+
+describe("runTurn retry", () => {
+  const reply = (text: string): AssistantMessage => ({
+    role: "assistant",
+    content: [{ type: "text", text }],
+    provider: "fake",
+    model: "m",
+    stopReason: "stop",
+    usage: { input: 3, output: 2, cacheRead: 5, cacheWrite: 7 },
+  });
+  const fake = (steps: Array<Error | AssistantMessage>): Provider => ({
+    id: "fake",
+    async stream() {
+      const step = steps.shift()!;
+      if (step instanceof Error) throw step;
+      return step;
+    },
+  });
+
+  test("RateLimitError retries after retryAfterMs; usage sums all input kinds", async () => {
+    const events: Array<{ type: string; delayMs?: number; input?: number }> = [];
+    const out = await runTurn(
+      { provider: fake([new RateLimitError("slow down", { status: 429, retryAfterMs: 5 }), reply("ok")]), model: "m" },
+      [],
+      "hi",
+      headlessContext(),
+      (e) => events.push(e as never),
+    );
+    assert.equal(events.find((e) => e.type === "retry")?.delayMs, 5);
+    assert.equal(events.find((e) => e.type === "usage")?.input, 15);
+    assert.equal(out.length, 2);
+    assert.equal(out[1].role, "assistant");
+  });
+
+  test("a plain ProviderError fails fast", async () => {
+    await assert.rejects(
+      runTurn(
+        { provider: fake([new ProviderError("bad", { status: 400 })]), model: "m" },
+        [],
+        "hi",
+        headlessContext(),
+        () => {},
+      ),
+      /bad/,
+    );
+  });
+});
+
+describe("compactHistory / classifyCommand via the provider seam", () => {
+  const seen: StreamRequest[] = [];
+  const answer = (text: string): Provider => ({
+    id: "fake",
+    async stream(req) {
+      seen.push(req);
+      return {
+        role: "assistant",
+        content: [{ type: "text", text }],
+        provider: "fake",
+        model: req.model,
+        stopReason: "stop",
+      };
+    },
+  });
+
+  test("compactHistory sends max 4000 tokens, the compact prompt, no tools", async () => {
+    seen.length = 0;
+    const out = await compactHistory({ provider: answer("SUMMARY"), model: "m1" }, [
+      { role: "user", content: "hi" },
+    ]);
+    assert.equal(seen[0].model, "m1");
+    assert.equal(seen[0].maxTokens, 4000);
+    assert.match(seen[0].system, /^Summarize this coding session/);
+    assert.deepEqual(seen[0].tools, []);
+    assert.match(String(out[0].content), /SUMMARY/);
+  });
+
+  test("classifyCommand pins haiku and parses the verdict", async () => {
+    seen.length = 0;
+    const r = await classifyCommand(
+      { provider: answer('{"verdict":"block","reason":"deletes stuff"}'), model: "other" },
+      "rm -rf /",
+    );
+    assert.equal(seen[0].model, "claude-haiku-4-5");
+    assert.deepEqual(r, { allow: false, reason: "deletes stuff" });
   });
 });
