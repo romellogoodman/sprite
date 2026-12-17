@@ -229,3 +229,19 @@ test("suggestProviderName: a name to offer for a custom base URL", async () => {
   assert.equal(suggestProviderName("http://127.0.0.1:4655/v1", ["local4655"]), "local4655-2");
   assert.equal(suggestProviderName("not a url"), "custom");
 });
+
+test("keyOptional: custom entries and loopback servers don't need a key", async () => {
+  const { keyOptional } = await import("./login.js");
+  assert.equal(keyOptional({ type: "chat", baseUrl: "http://127.0.0.1:4655/v1" }), true);
+  assert.equal(keyOptional({ type: "chat", baseUrl: "https://inference.example.co/v1" }), true); // no apiKeyEnv
+  assert.equal(keyOptional({ type: "chat", baseUrl: "http://localhost:1234/v1", apiKeyEnv: "LMSTUDIO_API_KEY" }), true);
+  assert.equal(keyOptional({ type: "chat", baseUrl: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENROUTER_API_KEY" }), false);
+});
+
+test("verifyCredential: an unreachable server is flagged as such, not as a bad key", async () => {
+  const { verifyCredential } = await import("./login.js");
+  const r = await verifyCredential("x", { type: "chat", baseUrl: "http://127.0.0.1:9/v1" }, undefined);
+  assert.equal(r.ok, false);
+  assert.equal(!r.ok && r.unreachable, true);
+  assert.match(!r.ok ? r.error : "", /is the server running/);
+});

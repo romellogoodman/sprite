@@ -8,6 +8,7 @@ import {
   commitModel,
   fetchModelList,
   isListable,
+  keyOptional,
   keySource,
   providerChoices,
   suggestProviderName,
@@ -242,15 +243,17 @@ export function ProviderLogin({
     const { id, cfg, custom, error } = stage;
     const src = keySource(id, cfg);
     const have = src !== "none";
+    const optional = keyOptional(cfg);
     return (
       <Frame title={`Log in to ${id}`}>
         <CredentialPrompt
           provider={id}
           envVar={cfg.apiKeyEnv}
           envSet={src === "env"}
+          optional={optional && !have}
           error={error}
           onSubmit={(key) => void verifyAndContinue(id, cfg, key, custom)}
-          onSkip={have ? () => void verifyAndContinue(id, cfg, undefined, custom) : undefined}
+          onSkip={have || optional ? () => void verifyAndContinue(id, cfg, undefined, custom) : undefined}
         />
       </Frame>
     );

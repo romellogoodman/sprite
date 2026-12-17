@@ -24,6 +24,14 @@ export type ProviderChoice = {
 };
 
 /** Is the key for this provider coming from the env var, the config file, or nowhere? */
+/**
+ * Whether a provider can be used without any key: a custom entry with no
+ * apiKeyEnv (many self-hosted servers take none), or a server on loopback.
+ */
+export function keyOptional(cfg: ProviderConfig): boolean {
+  return !cfg.apiKeyEnv || isLoopback(cfg.baseUrl);
+}
+
 export function keySource(id: string, cfg: ProviderConfig): "env" | "stored" | "none" {
   if (cfg.apiKeyEnv && process.env[cfg.apiKeyEnv]) return "env";
   return loadKey(id) ? "stored" : "none";
@@ -57,7 +65,7 @@ function isOpenRouterUrl(u: string): boolean {
 
 export type VerifyResult =
   | { ok: true; /** Set when the request succeeded but proved nothing (e.g. no /models route). */ note?: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; /** The server didn't answer at all: not a key problem. */ unreachable?: boolean };
 
 /** The `/models` URL for an OpenAI-style base URL. */
 export function modelsUrl(baseUrl: string): string {
@@ -111,7 +119,7 @@ export async function verifyCredential(id: string, cfg: ProviderConfig, key: str
     }
     return { ok: false, error: `${id} answered HTTP ${status} at ${url}` };
   } catch (err) {
-    return { ok: false, error: maskSecrets(`could not reach ${url}: ${errMessage(err)}`, [key]) };
+    return { ok: false, unreachable: true, error: maskSecrets(`could not reach ${url}: ${errMessage(err)} — is the server running?`, [key]) };
   }
 }
 
