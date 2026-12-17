@@ -7,7 +7,7 @@ import https from "node:https";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import type Anthropic from "@anthropic-ai/sdk";
+import type { ToolDef } from "./types.js";
 import {
   configDir,
   isBashAllowed,
@@ -155,12 +155,12 @@ export type PlanDecision =
  * shift+tab flip would invalidate tools, system, and every message on the
  * next request. Mode-specific guidance lives in the per-turn mode reminder.
  */
-export const TOOLS: Anthropic.Tool[] = [
+export const TOOLS: ToolDef[] = [
   {
     name: "read_file",
     description:
       "Read a file at the given relative path. Returns up to 2000 lines; for larger files pass offset/limit to page through it. Use this to inspect existing code or configuration before making changes. Reads are confined to the current project (the git root); for files outside it, use bash (e.g. `cat`).",
-    input_schema: {
+    parameters: {
       type: "object",
       properties: {
         path: {
@@ -185,7 +185,7 @@ export const TOOLS: Anthropic.Tool[] = [
     name: "list_files",
     description:
       "List files and directories at the given relative path (non-recursive). Directories are suffixed with '/'. Omit path to list the current working directory.",
-    input_schema: {
+    parameters: {
       type: "object",
       properties: {
         path: {
@@ -201,7 +201,7 @@ export const TOOLS: Anthropic.Tool[] = [
     name: "edit_file",
     description:
       "Edit a file by replacing exact string matches. Pass old_str/new_str for a single edit, or an edits array for several non-overlapping edits in one call (e.g. renaming a symbol at every occurrence). Each old_str must match exactly once in the file as it is on disk. If the file does not exist, pass a single empty old_str and the file is created with new_str as its contents. Writes inside the current project (the git root) run silently. Writes to paths outside the project prompt the user for confirmation; approving with 'always' extends the allowance to every file under that directory for this project, so scaffolding a new project in a sibling directory costs only one prompt.",
-    input_schema: {
+    parameters: {
       type: "object",
       properties: {
         path: {
@@ -239,7 +239,7 @@ export const TOOLS: Anthropic.Tool[] = [
     name: "bash",
     description:
       "Run a shell command in the current working directory and return its combined stdout/stderr. Use this for anything the file tools can't do: grep, git, running tests, installing packages, etc. Commands time out after 120s by default (configurable via the SPRITE_BASH_TIMEOUT env var, in seconds).",
-    input_schema: {
+    parameters: {
       type: "object",
       properties: {
         command: {
@@ -254,7 +254,7 @@ export const TOOLS: Anthropic.Tool[] = [
     name: "fetch_url",
     description:
       "Fetch a public URL and return its text content. Use for reading public docs, blog posts, READMEs, raw source files, API responses — anywhere the user pastes a link or you need external context. HTML is stripped to plain text (scripts and styles removed); JSON and text/* pass through as-is. Follows redirects, times out after 15s, caps output at 50KB. Not for authenticated pages or JavaScript-heavy SPAs — those return near-empty content. Refuses private/local addresses (localhost, 10.x, 192.168.x, link-local, etc.); use bash + curl for those.",
-    input_schema: {
+    parameters: {
       type: "object",
       properties: {
         url: {
@@ -269,7 +269,7 @@ export const TOOLS: Anthropic.Tool[] = [
     name: "ask_user_question",
     description:
       "Ask the user multiple-choice questions when you need information only they can provide: requirements, preferences, tradeoffs, or a decision between approaches that look equally valid from the code. Prefer this over guessing when the choice actually matters. Don't use it for things you could find by reading files, and don't use it to ask 'should I proceed?' — just do the work. Each question has 2-4 options; the UI always adds an 'Other' option that lets the user type a freeform answer.",
-    input_schema: {
+    parameters: {
       type: "object",
       properties: {
         questions: {
@@ -329,7 +329,7 @@ export const TOOLS: Anthropic.Tool[] = [
     name: "save_note",
     description:
       "Persist a short fact about this project so future sessions don't have to rediscover it — the exact test command, a build quirk, a decision the user made and why. Notes are loaded into your context at startup. The user sees and approves every note before it's saved, so keep it to one factual line; don't use this to log progress or narrate what you did.",
-    input_schema: {
+    parameters: {
       type: "object",
       properties: {
         note: {
@@ -345,7 +345,7 @@ export const TOOLS: Anthropic.Tool[] = [
     name: "exit_plan_mode",
     description:
       "Call this when you are in plan mode and the plan is ready for user approval. Pass the full plan as markdown in the `plan` argument; the user will see it and approve or reject. On approval, plan mode ends and you can make edits. On rejection, you stay in plan mode and the user's feedback comes back as the tool result. Do NOT use ask_user_question to ask 'is the plan ready?' — that's exactly what this tool is for. Only usable in plan mode; outside it the call is refused.",
-    input_schema: {
+    parameters: {
       type: "object",
       properties: {
         plan: {

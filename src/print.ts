@@ -1,6 +1,8 @@
 import { runTurn } from "./agent.js";
 import { summarizeInput, headlessContext } from "./tools.js";
 import { loadApiKey } from "./config.js";
+import { model } from "./util.js";
+import { resolveTarget } from "./providers/index.js";
 
 /**
  * Headless one-shot: run a single turn, write assistant text to stdout and
@@ -49,7 +51,7 @@ export async function runPrint(prompt: string, trust: boolean): Promise<void> {
   });
 
   try {
-    await runTurn(apiKey, [], prompt, ctx, (e) => {
+    await runTurn(resolveTarget(model(), { apiKey }), [], prompt, ctx, (e) => {
       if (e.type === "text") {
         // Deltas are partial chunks, not whole lines — write them verbatim and
         // emit a single trailing newline on `done`, or the output is shredded

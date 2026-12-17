@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Static, Text, useApp, useInput } from "ink";
 import Spinner from "ink-spinner";
-import type Anthropic from "@anthropic-ai/sdk";
+import type { Message } from "../types.js";
 import {
   runTurn,
-  compactHistory,
-  classifyCommand,
   invalidateProjectContext,
   model,
   contextWindow,
   type AgentEvent,
 } from "../agent.js";
+import { compactHistory } from "../compact.js";
+import { classifyCommand } from "../classify.js";
+import { resolveTarget } from "../providers/index.js";
 import { resolveCommand, listCommands } from "../commands.js";
 import { MODELS } from "../models.js";
 import {
@@ -122,7 +123,7 @@ export function App({
     }
     return n;
   }, [lines]);
-  const [history, setHistory] = useState<Anthropic.MessageParam[]>(resumed);
+  const [history, setHistory] = useState<Message[]>(resumed);
   const [inputHistory, setInputHistory] = useState<string[]>([]);
   const [bashMode, setBashMode] = useState(false);
   const [verbose, setVerbose] = useState(false);
@@ -171,7 +172,12 @@ export function App({
     // before login. A thrown/missing key is caught in runBash and degrades
     // to the confirmation prompt.
     classifyBash: (command, signal) =>
-      classifyCommand(loadApiKey()!, command, process.cwd(), signal),
+      classifyCommand(
+        resolveTarget(model(), { apiKey: loadApiKey()! }),
+        command,
+        process.cwd(),
+        signal,
+      ),
     askQuestion: (questions) =>
       new Promise<QuestionAnswer[]>((resolve) => {
         setPendingQuestion({ questions, resolve });
@@ -400,7 +406,7 @@ export function App({
       push({ kind: "user", text: "/compact" });
       try {
         const before = history.length;
-        const compacted = await compactHistory(apiKey, history);
+        const compacted = await compactHistory(resolveTarget(model(), { apiKey }), history);
         setHistory(compacted);
         setContextUsed(0);
         session.save(compacted);
@@ -519,7 +525,7 @@ export function App({
     abortRef.current = controller;
     try {
       const newHistory = await runTurn(
-        apiKey,
+        resolveTarget(model(), { apiKey }),
         history,
         message,
         toolCtx,

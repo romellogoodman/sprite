@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type Anthropic from "@anthropic-ai/sdk";
+import type { Message } from "./types.js";
 import {
   startSession,
   loadLastSession,
@@ -29,12 +29,20 @@ afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+const asst = (text: string): Message => ({
+  role: "assistant",
+  content: [{ type: "text", text }],
+  provider: "anthropic",
+  model: "m",
+  stopReason: "stop",
+});
+
 describe("startSession / loadLastSession", () => {
   test("save() round-trips history through JSONL", () => {
     const sess = startSession(cwd);
-    const history: Anthropic.MessageParam[] = [
+    const history: Message[] = [
       { role: "user", content: "hi" },
-      { role: "assistant", content: "hello" },
+      asst("hello"),
     ];
     sess.save(history);
     assert.ok(fs.existsSync(sess.file));
@@ -57,31 +65,31 @@ describe("startSession / loadLastSession", () => {
     assert.deepEqual(loadLastSession(cwd), []);
   });
 
-  test("closes an interrupted turn ending on a tool_result batch", () => {
+  test("closes an interrupted turn ending on tool results", () => {
     const sess = startSession(cwd);
     sess.save([
       { role: "user", content: "do it" },
       {
         role: "assistant",
-        content: [{ type: "tool_use", id: "t1", name: "bash", input: {} }],
+        content: [{ type: "toolCall", id: "t1", name: "bash", args: {} }],
+        provider: "anthropic",
+        model: "m",
+        stopReason: "toolUse",
       },
-      {
-        role: "user",
-        content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }],
-      },
+      { role: "toolResult", toolCallId: "t1", toolName: "bash", content: "ok", isError: false },
     ]);
     const loaded = loadLastSession(cwd);
     assert.equal(loaded.length, 4);
     const tail = loaded[loaded.length - 1];
     assert.equal(tail.role, "assistant");
-    assert.match(String(tail.content), /interrupted mid-turn/);
+    assert.match(JSON.stringify(tail.content), /interrupted mid-turn/);
   });
 
   test("does not append a closer when the turn ended cleanly", () => {
     const sess = startSession(cwd);
     sess.save([
       { role: "user", content: "hi" },
-      { role: "assistant", content: "done" },
+      asst("done"),
     ]);
     assert.equal(loadLastSession(cwd).length, 2);
   });
@@ -108,6 +116,96 @@ describe("startSession / loadLastSession", () => {
     startSession(other).save([{ role: "user", content: "project B" }]);
     assert.deepEqual(loadLastSession(cwd), [{ role: "user", content: "project A" }]);
     assert.deepEqual(loadLastSession(other), [{ role: "user", content: "project B" }]);
+  });
+});
+
+describe("session file format", () => {
+  test("new files start with a {\"v\":2} header and append only deltas", () => {
+    const sess = startSession(cwd);
+    sess.save([{ role: "user", content: "a" }]);
+    sess.save([{ role: "user", content: "a" }, asst("b")]);
+    const lines = fs.readFileSync(sess.file, "utf8").trim().split("\n");
+    assert.equal(lines[0], '{"v":2}');
+    assert.equal(lines.length, 3);
+    assert.equal(loadLastSession(cwd).length, 2);
+  });
+});
+
+describe("legacy (v1, Anthropic-shaped) sessions", () => {
+  // A realistic pre-refactor file: string user turn, thinking + text + two
+  // tool_use blocks, a tool_result batch (one error), a final answer, a second
+  // user turn, and the old interrupted-turn closer (string assistant content).
+  const legacy = [
+    { role: "user", content: "what files are here?" },
+    {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "list it", signature: "SIG==" },
+        { type: "redacted_thinking", data: "BLOB==" },
+        { type: "text", text: "Looking.", citations: null },
+        { type: "tool_use", id: "toolu_1", name: "list_files", input: { path: "." } },
+        { type: "tool_use", id: "toolu_2", name: "read_file", input: { path: "nope" } },
+      ],
+    },
+    {
+      role: "user",
+      content: [
+        { type: "tool_result", tool_use_id: "toolu_1", content: "a.txt" },
+        { type: "tool_result", tool_use_id: "toolu_2", content: "ENOENT", is_error: true },
+      ],
+    },
+    { role: "assistant", content: [{ type: "text", text: "Found a.txt." }] },
+    { role: "user", content: [{ type: "text", text: "part one" }, { type: "text", text: "part two" }] },
+    { role: "assistant", content: "(session was interrupted mid-turn and resumed)" },
+  ];
+
+  test("converts to neutral messages", () => {
+    const sess = startSession(cwd);
+    fs.writeFileSync(sess.file, legacy.map((m) => JSON.stringify(m)).join("\n") + "\n");
+    const out = loadLastSession(cwd);
+    assert.deepEqual(out[0], { role: "user", content: "what files are here?" });
+    assert.deepEqual(out[1], {
+      role: "assistant",
+      content: [
+        { type: "thinking", text: "list it", signature: "SIG==" },
+        { type: "thinking", text: "", signature: "BLOB==", redacted: true },
+        { type: "text", text: "Looking." },
+        { type: "toolCall", id: "toolu_1", name: "list_files", args: { path: "." } },
+        { type: "toolCall", id: "toolu_2", name: "read_file", args: { path: "nope" } },
+      ],
+      provider: "anthropic",
+      model: "unknown",
+      stopReason: "toolUse",
+    });
+    assert.deepEqual(out[2], {
+      role: "toolResult", toolCallId: "toolu_1", toolName: "list_files", content: "a.txt", isError: false,
+    });
+    assert.deepEqual(out[3], {
+      role: "toolResult", toolCallId: "toolu_2", toolName: "read_file", content: "ENOENT", isError: true,
+    });
+    assert.equal((out[4] as { stopReason: string }).stopReason, "stop");
+    assert.deepEqual(out[5], { role: "user", content: "part one\npart two" });
+    assert.deepEqual((out[6] as { content: unknown }).content, [
+      { type: "text", text: "(session was interrupted mid-turn and resumed)" },
+    ]);
+    assert.equal(out.length, 7);
+  });
+
+  test("a legacy file ending on a tool_result batch gets the interrupted closer", () => {
+    const sess = startSession(cwd);
+    fs.writeFileSync(sess.file, legacy.slice(0, 3).map((m) => JSON.stringify(m)).join("\n") + "\n");
+    const out = loadLastSession(cwd);
+    assert.equal(out.length, 5);
+    assert.equal(out[4].role, "assistant");
+  });
+
+  test("resuming then saving writes a v2 file", () => {
+    const old = startSession(cwd);
+    fs.writeFileSync(old.file, legacy.map((m) => JSON.stringify(m)).join("\n") + "\n");
+    const loaded = loadLastSession(cwd);
+    const next = startSession(cwd);
+    next.save(loaded);
+    assert.deepEqual(loadLastSession(cwd), loaded);
   });
 });
 

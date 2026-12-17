@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import type Anthropic from "@anthropic-ai/sdk";
+import type { AssistantMessage, Message } from "./types.js";
 import { configDir } from "./config.js";
 
 function cwdSlug(cwd: string): string {
@@ -68,7 +68,7 @@ export function appendNote(note: string, cwd: string = process.cwd()): string {
 
 export type Session = {
   file: string;
-  save: (history: Anthropic.MessageParam[]) => void;
+  save: (history: Message[]) => void;
 };
 
 // Each /clear and each launch writes a new JSONL; without a cap the per-project
@@ -92,6 +92,16 @@ function pruneSessions(dir: string): void {
 }
 
 /**
+ * Session file format. v2 (current): first line is the header `{"v":2}`, every
+ * following line is one neutral `Message` (src/types.ts) as JSON. A file whose
+ * first line isn't a header is v1 — Anthropic `MessageParam` lines written
+ * before the provider refactor — and is converted on load (see
+ * `parseSessionLines`). Loading never rewrites a file; the next save starts a
+ * fresh v2 file.
+ */
+const SESSION_HEADER = JSON.stringify({ v: 2 });
+
+/**
  * Start a new session file for this cwd. Returns a save() that appends only
  * the messages added since the last call — JSONL is append-friendly, so the
  * common per-round-trip checkpoint is an O(delta) write rather than an
@@ -104,7 +114,7 @@ export function startSession(cwd: string = process.cwd()): Session {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   pruneSessions(dir);
   const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`);
-  const serialize = (m: Anthropic.MessageParam) => JSON.stringify(m);
+  const serialize = (m: Message) => JSON.stringify(m);
   let written = 0;
   return {
     file,
@@ -120,7 +130,8 @@ export function startSession(cwd: string = process.cwd()): Session {
         // snapshot. history.length === written is also handled here as a
         // (cheap) no-change rewrite.
         const body =
-          history.length === 0 ? "" : history.map(serialize).join("\n") + "\n";
+          SESSION_HEADER + "\n" +
+          (history.length === 0 ? "" : history.map(serialize).join("\n") + "\n");
         fs.writeFileSync(file, body, { mode: 0o600 });
       }
       written = history.length;
@@ -128,8 +139,89 @@ export function startSession(cwd: string = process.cwd()): Session {
   };
 }
 
+type LegacyBlock = {
+  type: string;
+  text?: string;
+  thinking?: string;
+  signature?: string;
+  data?: string;
+  id?: string;
+  name?: string;
+  input?: unknown;
+  tool_use_id?: string;
+  content?: string | { type: string; text?: string }[];
+  is_error?: boolean;
+};
+type LegacyMessage = { role: "user" | "assistant"; content: string | LegacyBlock[] };
+
+/** v1 (Anthropic MessageParam) line → neutral messages. `toolNames` maps tool_use ids to names. */
+function convertLegacy(m: LegacyMessage, toolNames: Map<string, string>): Message[] {
+  if (m.role === "user") {
+    if (typeof m.content === "string") return [{ role: "user", content: m.content }];
+    const out: Message[] = [];
+    const texts: string[] = [];
+    for (const b of m.content) {
+      if (b.type === "tool_result") {
+        const c = b.content;
+        out.push({
+          role: "toolResult",
+          toolCallId: b.tool_use_id ?? "",
+          toolName: toolNames.get(b.tool_use_id ?? "") ?? "unknown",
+          content:
+            typeof c === "string"
+              ? c
+              : (c ?? []).map((x) => x.text ?? "").join("\n"),
+          isError: b.is_error === true,
+        });
+      } else if (b.type === "text" && b.text) texts.push(b.text);
+    }
+    if (texts.length) out.push({ role: "user", content: texts.join("\n") });
+    return out;
+  }
+  const content: AssistantMessage["content"] = [];
+  if (typeof m.content === "string") {
+    content.push({ type: "text", text: m.content });
+  } else {
+    for (const b of m.content) {
+      if (b.type === "text") content.push({ type: "text", text: b.text ?? "" });
+      else if (b.type === "thinking")
+        content.push({ type: "thinking", text: b.thinking ?? "", signature: b.signature });
+      else if (b.type === "redacted_thinking")
+        content.push({ type: "thinking", text: "", signature: b.data, redacted: true });
+      else if (b.type === "tool_use") {
+        toolNames.set(b.id ?? "", b.name ?? "");
+        content.push({
+          type: "toolCall",
+          id: b.id ?? "",
+          name: b.name ?? "",
+          args: (b.input ?? {}) as Record<string, unknown>,
+        });
+      }
+    }
+  }
+  const hasTools = content.some((b) => b.type === "toolCall");
+  return [
+    {
+      role: "assistant",
+      content,
+      provider: "anthropic",
+      model: "unknown",
+      stopReason: hasTools ? "toolUse" : "stop",
+    },
+  ];
+}
+
+/** Parse the lines of a session file (v2 or legacy v1) into neutral messages. Throws on bad JSON. */
+export function parseSessionLines(lines: string[]): Message[] {
+  const rows = lines.filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+  const first = rows[0];
+  if (first && first.role === undefined && first.v === 2) return rows.slice(1) as unknown as Message[];
+  const toolNames = new Map<string, string>();
+  return rows.flatMap((r) => convertLegacy(r as unknown as LegacyMessage, toolNames));
+}
+
 /** Load the most recent session's history for this cwd, or [] if none. */
-export function loadLastSession(cwd: string = process.cwd()): Anthropic.MessageParam[] {
+export function loadLastSession(cwd: string = process.cwd()): Message[] {
   const dir = sessionDir(cwd);
   let files: string[];
   try {
@@ -139,24 +231,25 @@ export function loadLastSession(cwd: string = process.cwd()): Anthropic.MessageP
   }
   const last = files[files.length - 1];
   if (!last) return [];
-  let messages: Anthropic.MessageParam[];
+  let messages: Message[];
   try {
-    messages = fs
-      .readFileSync(path.join(dir, last), "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((l) => JSON.parse(l) as Anthropic.MessageParam);
+    messages = parseSessionLines(
+      fs.readFileSync(path.join(dir, last), "utf8").split("\n"),
+    );
   } catch {
     return [];
   }
-  // A mid-turn checkpoint can leave the file ending on a tool_result batch
-  // (role: user, array content). The API requires roles to alternate, so
-  // close the interrupted turn rather than dropping the tool work.
+  // A mid-turn checkpoint can leave the file ending on tool results. The API
+  // requires roles to alternate, so close the interrupted turn rather than
+  // dropping the tool work.
   const tail = messages[messages.length - 1];
-  if (tail?.role === "user" && Array.isArray(tail.content)) {
+  if (tail?.role === "toolResult") {
     messages.push({
       role: "assistant",
-      content: "(session was interrupted mid-turn and resumed)",
+      content: [{ type: "text", text: "(session was interrupted mid-turn and resumed)" }],
+      provider: "sprite",
+      model: "none",
+      stopReason: "stop",
     });
   }
   return messages;
