@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PRESETS, type ModelEntry, type ProviderConfig, type ProviderType } from "./providers/presets.js";
 
 const DEFAULT_CONFIG_DIR = path.join(os.homedir(), ".config", "sprite");
 
@@ -15,12 +16,15 @@ export function configPath(): string {
 }
 
 type Config = {
+  /** Legacy: the Anthropic key, from before per-provider keys. Read always; dropped on next save. */
   apiKey?: string;
+  keys?: Record<string, string>;
 };
 
 function readConfig(): Config {
   try {
-    return JSON.parse(fs.readFileSync(configPath(), "utf8")) as Config;
+    const c = JSON.parse(fs.readFileSync(configPath(), "utf8")) as Config;
+    return c && typeof c === "object" ? c : {};
   } catch {
     return {};
   }
@@ -31,22 +35,255 @@ function writeConfig(config: Config): void {
   fs.writeFileSync(configPath(), JSON.stringify(config, null, 2) + "\n", {
     mode: 0o600,
   });
+  fs.chmodSync(configPath(), 0o600); // `mode` only applies when the file is created
 }
 
-/** Resolve the API key: env var takes precedence, then the config file. */
+function storedKey(provider: string): string | undefined {
+  const c = readConfig();
+  const k = c.keys && Object.hasOwn(c.keys, provider) ? c.keys[provider] : undefined;
+  if (typeof k === "string" && k) return k;
+  if (provider === "anthropic" && typeof c.apiKey === "string" && c.apiKey) return c.apiKey;
+  return undefined;
+}
+
+/**
+ * Resolve a provider's key: the env var named by `envVar` first, then the
+ * stored key in config.json (`keys[provider]`; the legacy top-level `apiKey`
+ * counts as Anthropic's).
+ */
+export function loadKey(provider: string, envVar?: string): string | undefined {
+  if (envVar && process.env[envVar]) return process.env[envVar];
+  return storedKey(provider);
+}
+
+/** Store a key under `keys[provider]` (0600). Migrates the legacy `apiKey` for anthropic. */
+export function saveKey(provider: string, key: string): void {
+  const { apiKey: legacy, keys, ...rest } = readConfig();
+  const next: Record<string, string> = { ...(keys ?? {}) };
+  if (provider === "anthropic") {
+    // legacy `apiKey` is superseded by keys.anthropic
+  } else if (legacy && !next.anthropic) {
+    next.anthropic = legacy;
+  }
+  next[provider] = key;
+  writeConfig({ ...rest, keys: next });
+}
+
+/** Forget a stored key (env vars are untouched). */
+export function clearKey(provider: string): void {
+  const { apiKey: legacy, keys, ...rest } = readConfig();
+  const next: Record<string, string> = { ...(keys ?? {}) };
+  if (provider !== "anthropic" && legacy && !next.anthropic) next.anthropic = legacy;
+  delete next[provider];
+  writeConfig({ ...rest, ...(Object.keys(next).length ? { keys: next } : {}) });
+}
+
+/** The Anthropic key (env, then stored). Kept for probe.ts and library users. */
 export function loadApiKey(): string | undefined {
-  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
-  return readConfig().apiKey;
+  return loadKey("anthropic", "ANTHROPIC_API_KEY");
 }
 
 export function saveApiKey(apiKey: string): void {
-  writeConfig({ ...readConfig(), apiKey });
+  saveKey("anthropic", apiKey);
 }
 
 export function clearApiKey(): void {
-  const { apiKey: _discard, ...rest } = readConfig();
-  void _discard;
-  writeConfig(rest);
+  clearKey("anthropic");
+}
+
+// --- providers.json: user-level provider definitions ---
+// Read ONLY from the user config dir (never the project) so a cloned repo
+// can't redirect prompts or keys. Pure data: nothing in it is ever executed
+// or shell-expanded — keys come from env var *names*, headers are literals.
+
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConfigError";
+  }
+}
+
+export function providersPath(): string {
+  return path.join(configDir(), "providers.json");
+}
+
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const PROVIDER_KEYS = new Set([
+  "type", "baseUrl", "apiKeyEnv", "headers", "compat", "smallModel", "models",
+]);
+const MODEL_KEYS = new Set(["id", "contextWindow", "maxOutput", "cost"]);
+const COST_KEYS = ["input", "output", "cacheRead", "cacheWrite"] as const;
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function validateModel(where: string, raw: unknown): ModelEntry {
+  const fail = (m: string): never => {
+    throw new ConfigError(`${providersPath()}: ${where}: ${m}`);
+  };
+  if (!isObj(raw)) return fail("must be an object");
+  for (const k of Object.keys(raw)) if (!MODEL_KEYS.has(k)) fail(`unknown field "${k}"`);
+  if (typeof raw.id !== "string" || !raw.id) fail('"id" must be a non-empty string');
+  const m: ModelEntry = { id: raw.id as string };
+  for (const k of ["contextWindow", "maxOutput"] as const) {
+    if (raw[k] === undefined) continue;
+    if (!Number.isInteger(raw[k]) || (raw[k] as number) <= 0) fail(`"${k}" must be a positive integer`);
+    m[k] = raw[k] as number;
+  }
+  if (raw.cost !== undefined) {
+    if (!isObj(raw.cost)) return fail('"cost" must be an object');
+    for (const k of Object.keys(raw.cost)) {
+      if (!(COST_KEYS as readonly string[]).includes(k)) fail(`unknown cost field "${k}"`);
+    }
+    const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    for (const k of COST_KEYS) {
+      const v = raw.cost[k];
+      if (v === undefined) continue;
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 0) fail(`cost.${k} must be a non-negative number`);
+      cost[k] = v as number;
+    }
+    m.cost = cost;
+  }
+  return m;
+}
+
+/** Validate one user-supplied provider entry (a partial: presets fill the rest). */
+function validateEntry(name: string, raw: unknown): Partial<ProviderConfig> {
+  const fail = (m: string): never => {
+    throw new ConfigError(`${providersPath()}: provider "${name}": ${m}`);
+  };
+  if (!isObj(raw)) return fail("must be an object");
+  for (const k of Object.keys(raw)) {
+    if (k === "apiKey") {
+      fail('"apiKey" is not allowed here (plaintext keys don\'t belong in this file); use "apiKeyEnv" or log in');
+    }
+    if (!PROVIDER_KEYS.has(k)) fail(`unknown field "${k}"`);
+  }
+  const e: Partial<ProviderConfig> = {};
+  if (raw.type !== undefined) {
+    if (raw.type !== "chat" && raw.type !== "responses" && raw.type !== "anthropic") {
+      fail('"type" must be "chat", "responses" or "anthropic"');
+    }
+    e.type = raw.type as ProviderType;
+  }
+  if (raw.baseUrl !== undefined) {
+    if (typeof raw.baseUrl !== "string") return fail('"baseUrl" must be a string');
+    let u: URL;
+    try {
+      u = new URL(raw.baseUrl);
+    } catch {
+      return fail(`"baseUrl" is not a valid URL: ${raw.baseUrl}`);
+    }
+    if (u.protocol !== "http:" && u.protocol !== "https:") {
+      fail(`"baseUrl" must use http: or https: (got ${u.protocol})`);
+    }
+    e.baseUrl = raw.baseUrl;
+  }
+  if (raw.apiKeyEnv !== undefined) {
+    if (typeof raw.apiKeyEnv !== "string" || !ENV_RE.test(raw.apiKeyEnv)) {
+      fail('"apiKeyEnv" must be the NAME of an environment variable (letters, digits, underscore); commands and $expansion are not supported');
+    }
+    e.apiKeyEnv = raw.apiKeyEnv as string;
+  }
+  if (raw.headers !== undefined) {
+    if (!isObj(raw.headers)) return fail('"headers" must be an object of literal strings');
+    for (const [k, v] of Object.entries(raw.headers)) {
+      if (typeof v !== "string") fail(`header "${k}" must be a literal string`);
+    }
+    e.headers = Object.fromEntries(Object.entries(raw.headers)) as Record<string, string>;
+  }
+  if (raw.compat !== undefined) {
+    if (!isObj(raw.compat)) return fail('"compat" must be an object');
+    e.compat = Object.fromEntries(Object.entries(raw.compat));
+  }
+  if (raw.smallModel !== undefined) {
+    if (typeof raw.smallModel !== "string" || !raw.smallModel) fail('"smallModel" must be a non-empty string');
+    e.smallModel = raw.smallModel as string;
+  }
+  if (raw.models !== undefined) {
+    if (!Array.isArray(raw.models)) return fail('"models" must be an array');
+    e.models = raw.models.map((m, i) => validateModel(`provider "${name}": models[${i}]`, m));
+  }
+  return e;
+}
+
+function mergeModels(base: ModelEntry[] | undefined, over: ModelEntry[] | undefined): ModelEntry[] | undefined {
+  if (!over) return base;
+  const out = (base ?? []).map((m) => ({ ...m }));
+  for (const m of over) {
+    const i = out.findIndex((x) => x.id === m.id);
+    if (i === -1) out.push({ ...m });
+    else out[i] = { ...out[i], ...m };
+  }
+  return out;
+}
+
+function mergeProvider(base: ProviderConfig | undefined, over: Partial<ProviderConfig>): ProviderConfig {
+  const b = base ?? ({} as Partial<ProviderConfig>);
+  const merged = { ...b, ...over } as ProviderConfig;
+  if (b.headers || over.headers) merged.headers = { ...b.headers, ...over.headers };
+  if (b.compat || over.compat) merged.compat = { ...b.compat, ...over.compat };
+  const models = mergeModels(b.models, over.models);
+  if (models) merged.models = models;
+  return merged;
+}
+
+/**
+ * Parse providers.json text into validated partial entries. Throws
+ * ConfigError naming the file and the problem. Exported for tests.
+ */
+export function parseProvidersFile(text: string): Record<string, Partial<ProviderConfig>> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (err) {
+    throw new ConfigError(`${providersPath()}: not valid JSON (${(err as Error).message})`);
+  }
+  if (!isObj(raw)) throw new ConfigError(`${providersPath()}: top level must be an object`);
+  for (const k of Object.keys(raw)) {
+    if (k !== "providers") throw new ConfigError(`${providersPath()}: unknown top-level field "${k}"`);
+  }
+  if (raw.providers === undefined) return {};
+  if (!isObj(raw.providers)) throw new ConfigError(`${providersPath()}: "providers" must be an object`);
+  const out: Record<string, Partial<ProviderConfig>> = Object.create(null);
+  for (const [name, entry] of Object.entries(raw.providers)) {
+    if (!NAME_RE.test(name)) {
+      throw new ConfigError(`${providersPath()}: invalid provider name "${name}" (letters, digits, . _ - ; no "/")`);
+    }
+    out[name] = validateEntry(name, entry);
+  }
+  return out;
+}
+
+/**
+ * Built-in presets with providers.json merged over them. A missing file is
+ * fine; a malformed one throws ConfigError. Reads the file each call (it's
+ * small) so edits show up without a restart.
+ */
+export function loadProviders(): Record<string, ProviderConfig> {
+  let text: string | undefined;
+  try {
+    text = fs.readFileSync(providersPath(), "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new ConfigError(`${providersPath()}: cannot read (${(err as Error).message})`);
+    }
+  }
+  const user = text === undefined ? {} : parseProvidersFile(text);
+  const out: Record<string, ProviderConfig> = Object.create(null);
+  for (const [name, p] of Object.entries(PRESETS)) out[name] = mergeProvider(undefined, p);
+  for (const [name, over] of Object.entries(user)) {
+    const merged = mergeProvider(out[name], over);
+    if (!merged.type) {
+      throw new ConfigError(`${providersPath()}: provider "${name}": "type" is required for a new provider`);
+    }
+    if (merged.type !== "anthropic" && !merged.baseUrl) {
+      throw new ConfigError(`${providersPath()}: provider "${name}": "baseUrl" is required`);
+    }
+    out[name] = merged;
+  }
+  return out;
 }
 
 // --- per-project bash allowlist, stored in the USER config dir ---

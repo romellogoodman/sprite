@@ -120,7 +120,7 @@ const events: string[] = [];
 // The one place that knows how to call the loop.
 const drive = (history: Message[], msg: string) =>
   runTurn(
-    resolveTarget(process.env.SPRITE_MODEL!, { apiKey: "sk-ant-test" }),
+    resolveTarget(process.env.SPRITE_MODEL!),
     history,
     msg,
     ctx,

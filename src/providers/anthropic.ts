@@ -25,13 +25,23 @@ import {
 
 // effort/adaptive-thinking aren't supported on every model; only send them
 // where they won't 400.
-function modelParams(model: string): Partial<Anthropic.MessageCreateParams> {
+export function modelParams(model: string): Partial<Anthropic.MessageCreateParams> {
   if (model.includes("opus-4-7")) {
     return {
       thinking: { type: "adaptive" },
       output_config: { effort: "xhigh" },
     };
   }
+  // 5 family: adaptive thinking is on (always, for Fable and Opus 5.5). Effort
+  // defaults to high for Fable/Sonnet and medium for Opus/Haiku; a coding agent
+  // wants high on all but Haiku, whose default (adaptive, medium) suits it.
+  if (/fable-5|opus-5|sonnet-5/.test(model)) {
+    return {
+      thinking: { type: "adaptive" },
+      output_config: { effort: "high" },
+    };
+  }
+  if (model.includes("haiku-5")) return {};
   if (model.includes("opus") || model.includes("sonnet-4-6")) {
     return {
       thinking: { type: "adaptive" },

@@ -128,7 +128,7 @@ describe("compactHistory / classifyCommand via the provider seam", () => {
       { provider: answer('{"verdict":"block","reason":"deletes stuff"}'), model: "other" },
       "rm -rf /",
     );
-    assert.equal(seen[0].model, "claude-haiku-4-5");
+    assert.equal(seen[0].model, "claude-haiku-5-5"); // DEFAULT_MODEL
     assert.deepEqual(r, { allow: false, reason: "deletes stuff" });
   });
 });

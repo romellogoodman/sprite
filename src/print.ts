@@ -1,8 +1,8 @@
 import { runTurn } from "./agent.js";
 import { summarizeInput, headlessContext } from "./tools.js";
-import { loadApiKey } from "./config.js";
+import { randomUUID } from "node:crypto";
 import { model } from "./util.js";
-import { resolveTarget } from "./providers/index.js";
+import { resolveTarget, MissingKeyError } from "./providers/index.js";
 
 /**
  * Headless one-shot: run a single turn, write assistant text to stdout and
@@ -17,11 +17,19 @@ import { resolveTarget } from "./providers/index.js";
  * error); 130 cancelled.
  */
 export async function runPrint(prompt: string, trust: boolean): Promise<void> {
-  const apiKey = loadApiKey();
-  if (!apiKey) {
-    process.stderr.write(
-      "No API key. Set ANTHROPIC_API_KEY or run `sprite` interactively to log in.\n",
-    );
+  let target;
+  try {
+    target = resolveTarget(model(), { sessionId: randomUUID() });
+  } catch (err) {
+    if (err instanceof MissingKeyError) {
+      process.stderr.write(
+        `No API key for provider "${err.provider}".` +
+          (err.envVar ? ` Set ${err.envVar}, or run \`sprite\` interactively to log in.` : "") +
+          "\n",
+      );
+    } else {
+      process.stderr.write(`✗ ${err instanceof Error ? err.message : String(err)}\n`);
+    }
     process.exit(1);
   }
 
@@ -51,7 +59,7 @@ export async function runPrint(prompt: string, trust: boolean): Promise<void> {
   });
 
   try {
-    await runTurn(resolveTarget(model(), { apiKey }), [], prompt, ctx, (e) => {
+    await runTurn(target, [], prompt, ctx, (e) => {
       if (e.type === "text") {
         // Deltas are partial chunks, not whole lines — write them verbatim and
         // emit a single trailing newline on `done`, or the output is shredded

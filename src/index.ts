@@ -3,9 +3,9 @@
  * what you need to feed it and read its events. There's no build step —
  * consume with a TS-aware runtime (tsx, bun, ts-node).
  *
- *   import { runTurn, resolveTarget, model, headlessContext, loadApiKey } from "sprite";
+ *   import { runTurn, resolveTarget, model, headlessContext } from "sprite";
  *
- *   await runTurn(resolveTarget(model(), { apiKey: loadApiKey()! }), [], "explain this repo",
+ *   await runTurn(resolveTarget(model()), [], "explain this repo",
  *     headlessContext({ trust: true }),
  *     (e) => { if (e.type === "text") process.stdout.write(e.text); },
  *   );
@@ -21,7 +21,7 @@ export {
 
 export { compactHistory } from "./compact.js";
 export { classifyCommand } from "./classify.js";
-export { resolveTarget, type Target } from "./providers/index.js";
+export { resolveTarget, MissingKeyError, type Target } from "./providers/index.js";
 export type { Provider, StreamRequest, StreamEvent } from "./providers/types.js";
 export type {
   Message,
@@ -45,4 +45,4 @@ export {
   type BashApproval,
 } from "./tools.js";
 
-export { loadApiKey } from "./config.js";
+export { loadApiKey, loadKey, saveKey, loadProviders, ConfigError } from "./config.js";
