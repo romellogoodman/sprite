@@ -60,7 +60,7 @@ TypeScript/Node (ESM), `@anthropic-ai/sdk` (Anthropic adapter only; the OpenAI-s
   - `overflow.ts` — recognizes "prompt too long" errors across servers
   - `discover.ts` — context-window discovery per server kind, live model listing for the picker
   - `golden-scenario.ts` — the scripted turn the Anthropic golden fixture is generated from
-  - `__fixtures__/` — recorded request/response fixtures (`anthropic-requests.json`, `chat/`, `responses/`)
+  - `__fixtures__/` — test fixtures (`anthropic-requests.json` golden, `chat/streams.ts`, `responses/streams.ts`)
 - `src/completion.ts`, `src/poem.ts` — typeahead matches, spinner phrases
 - `src/probe.ts` — `npm run probe`; model-behavior reports to `docs/probes/`
 - `src/ui/theme.ts` — all TUI colors (brand/mode accents/warn) in one place
@@ -86,7 +86,7 @@ Capability tools: `read_file`, `list_files`, `edit_file`, `bash`, `fetch_url`. C
 - Keys come from the env var, then `config.json` (0600), and never reach the bash env (`SAFE_ENV_KEYS` doesn't include them; keep it that way when adding a provider). Error text that could echo a key goes through `maskSecrets`/`redact`.
 - `normalizeMessages` runs at the top of every adapter's `stream()`, so any history — including one that crossed a mid-session model/provider switch — is valid for the target. New adapter ⇒ call it with that provider's id pattern and length limit.
 - A thinking block's `signature` is opaque, adapter-owned state, and replay must go back through the same field it came from: Anthropic keeps the API's signature verbatim (redacted thinking stores its `data` there); chat stores JSON `{"f":"reasoning"|"reasoning_content"}` (echo `text` through that field), `{"f":"reasoning_details","d":[…]}` (echo `d` untouched) or `{"f":"think"}` (from `<think>` tags, never echoed); responses stores `{"f":"responses-reasoning","item":<whole reasoning item>}`. Another adapter's encoding is dropped, not guessed at.
-- Tests are fixture-driven: recorded SSE/JSON under `providers/__fixtures__/` and local fakes; no key or network is needed, and none should be. Live checks belong in `npm run probe`. The responses adapter is fixture-tested only, not verified against api.openai.com.
+- Tests are fixture-driven: recorded streams under `providers/__fixtures__/` and local fakes; no key or network is needed, and none should be. Live checks belong in `npm run probe`. The responses adapter is fixture-tested only, not verified against api.openai.com.
 - **Anthropic golden fixture.** `providers/__fixtures__/anthropic-requests.json` pins the exact request bytes the Anthropic adapter sends for `golden-scenario.ts` (the prompt cache keys on bytes). Regenerate it only deliberately, with `UPDATE_GOLDEN=1 npm test`, and read the diff: it must contain only what you meant to change. An unexplained diff is a cache-busting bug.
 - Context window: explicit config/catalog → discovery (`withDiscovery`, once per turn, cached, never throws) → unknown. Unknown means auto-compact off and no context %; don't guess a number.
 
