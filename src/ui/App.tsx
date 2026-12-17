@@ -51,6 +51,9 @@ type PendingWrite = {
   path: string;
   resolve: (a: WriteApproval) => void;
 };
+/** What a not-yet-set-up user sees: no model, no key talk, just /login. */
+const LOGIN_HINT = "Run /login to choose a provider and model.";
+
 type PendingQuestion = {
   questions: Question[];
   resolve: (a: QuestionAnswer[]) => void;
@@ -78,6 +81,8 @@ export function App({
     }
   };
   const [needKey, setNeedKey] = useState(checkKey);
+  // Frozen at mount for the masthead: with no usable model yet it shows none.
+  const [startedWithoutKey] = useState(() => Boolean(needKey));
   const [input, setInput] = useState("");
   // `busy` drives rendering; `busyRef` is what handleSubmit reads so the
   // queue check isn't stale inside the long-lived async closure.
@@ -285,7 +290,7 @@ export function App({
     if (!needKey) return;
     push({
       kind: "notice",
-      text: `No API key for ${needKey.provider}. Run /login to pick a provider and add a key${needKey.envVar ? ` (or set ${needKey.envVar})` : ""}.`,
+      text: LOGIN_HINT,
     });
   }, [needKey?.provider]);
 
@@ -585,6 +590,14 @@ export function App({
       message = expanded;
     }
 
+    // Nothing usable configured yet: point at /login instead of starting a
+    // turn that can only fail on the missing key.
+    if (checkKey()) {
+      push({ kind: "user", text });
+      push({ kind: "notice", text: LOGIN_HINT });
+      return;
+    }
+
     setInputHistory((h) => (h[h.length - 1] === text ? h : [...h, text]));
     setPhrase(poem());
     setBusy(true);
@@ -647,7 +660,7 @@ export function App({
       >
         {(item, i) =>
           "__masthead" in item ? (
-            <Header key="header" />
+            <Header key="header" showModel={!startedWithoutKey} />
           ) : (
             <Line key={i} line={item} verbose={verbose} />
           )

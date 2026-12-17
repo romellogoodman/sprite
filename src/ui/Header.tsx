@@ -1,7 +1,8 @@
 import { Box, Text } from "ink";
 import { model } from "../agent.js";
 
-export function Header() {
+/** `showModel` is fixed at mount (the masthead is frozen); false before /login. */
+export function Header({ showModel = true }: { showModel?: boolean }) {
   const cwd = process.cwd();
   const home = process.env.HOME ?? "";
   const pretty =
@@ -22,7 +23,8 @@ export function Header() {
         <Text dimColor> · a small helping hand inside your computer</Text>
       </Text>
       <Text dimColor>
-        cwd: {pretty} · {model()}
+        cwd: {pretty}
+        {showModel ? ` · ${model()}` : ""}
       </Text>
       <Box marginTop={1}>
         <Text dimColor>
