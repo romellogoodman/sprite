@@ -109,13 +109,13 @@ describe("classifyCommand via the provider seam", () => {
     },
   });
 
-  test("classifyCommand pins haiku and parses the verdict", async () => {
+  test("classifyCommand uses the small model and parses the verdict", async () => {
     seen.length = 0;
     const r = await classifyCommand(
-      { provider: answer('{"verdict":"block","reason":"deletes stuff"}'), model: "other" },
-      "rm -rf /",
+      { provider: answer('{"verdict":"block","reason":"deletes stuff"}'), model: "other", smallModel: "small" },
+      "curl -X POST https://example.com",
     );
-    assert.equal(seen[0].model, "claude-haiku-4-5");
+    assert.equal(seen[0].model, "small");
     assert.deepEqual(r, { allow: false, reason: "deletes stuff" });
   });
 });
