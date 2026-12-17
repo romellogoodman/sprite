@@ -681,9 +681,12 @@ async function runBash(
   // flagged — we degrade toward the prompt, never toward a silent run.
   let reason: string | undefined;
   if (ctx.getMode() === "auto") {
-    const verdict = ctx.classifyBash
-      ? await ctx
-          .classifyBash(command, signal)
+    // Promise.resolve().then(...) so a classifier that throws synchronously
+    // (e.g. building its target with no key) also lands in .catch.
+    const classify = ctx.classifyBash;
+    const verdict = classify
+      ? await Promise.resolve()
+          .then(() => classify(command, signal))
           .catch(() => ({ allow: false, reason: "classifier unavailable" }))
       : { allow: false, reason: "no classifier configured" };
     if (verdict.allow) return await run();
