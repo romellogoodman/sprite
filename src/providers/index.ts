@@ -144,7 +144,7 @@ export function resolveTarget(spec: string, opts: { sessionId?: string } = {}): 
   let provider: Provider;
   try {
     if (config.type === "anthropic") {
-      provider = createAnthropicProvider({ apiKey: apiKey ?? "no-key", baseURL: config.baseUrl });
+      provider = createAnthropicProvider({ id: name, apiKey: apiKey ?? "no-key", baseURL: config.baseUrl });
     } else if (config.type === "chat") {
       provider = createChatProvider({
         id: name,

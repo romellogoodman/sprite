@@ -169,3 +169,9 @@ describe("error mapping", () => {
     assert.ok(e instanceof ProviderError && e.constructor === ProviderError);
   });
 });
+
+test("createAnthropicProvider stamps the configured provider name", async () => {
+  const { createAnthropicProvider } = await import("./anthropic.js");
+  assert.equal(createAnthropicProvider({ apiKey: "k" }).id, "anthropic");
+  assert.equal(createAnthropicProvider({ apiKey: "k", id: "myproxy" }).id, "myproxy");
+});

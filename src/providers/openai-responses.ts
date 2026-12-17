@@ -49,6 +49,11 @@ import type { Provider, StreamEvent, StreamRequest } from "./types.js";
 import { ProviderError, TransientError } from "./errors.js";
 import { classify, errorText, maskSecrets } from "./http.js";
 import { readSse } from "./sse.js";
+import { normalizeMessages } from "./normalize.js";
+
+// call_id rules: OpenAI-safe alphabet; 40 matches the chat adapter's cap.
+const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+const MAX_ID_LENGTH = 40;
 
 export type ResponsesProviderOptions = {
   /** Configured provider name, stamped on AssistantMessage.provider. */
@@ -178,6 +183,13 @@ export function createResponsesProvider(opts: ResponsesProviderOptions): Provide
   return {
     id: opts.id,
     async stream(req: StreamRequest, onEvent: (e: StreamEvent) => void): Promise<AssistantMessage> {
+      // Like every adapter: make any stored history valid for this target
+      // (orphans, error turns, duplicate ids, and reasoning items from another
+      // provider, whose encrypted_content this one can't decrypt).
+      req = {
+        ...req,
+        messages: normalizeMessages(req.messages, { provider: opts.id, model: req.model, idPattern: ID_PATTERN, maxIdLength: MAX_ID_LENGTH }),
+      };
       const body = buildBody(req, { sessionId: opts.sessionId });
       const headers: Record<string, string> = {
         "content-type": "application/json",

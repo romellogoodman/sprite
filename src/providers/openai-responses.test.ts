@@ -280,3 +280,25 @@ test("body: instructions, strict:false tools, reasoning summary, cache key", () 
   assert.ok("reasoning" in buildBody(req({ model: "openai/o3-mini" }), {}));
   assert.equal("prompt_cache_key" in buildBody(req(), {}), false);
 });
+
+test("history is normalized: another provider's reasoning item is not replayed", async () => {
+  const sig = JSON.stringify({ f: "responses-reasoning", item: F.reasoningItem });
+  const history: Message[] = [
+    { role: "user", content: "q" },
+    {
+      role: "assistant",
+      provider: "azure", // a different Responses-type provider
+      model: "x",
+      stopReason: "stop",
+      content: [
+        { type: "thinking", text: "", signature: sig },
+        { type: "text", text: "a" },
+      ],
+    },
+    { role: "user", content: "next" },
+  ];
+  const { s } = await run({ body: F.plainText }, { messages: history });
+  const input = JSON.stringify(s.bodies[0].input);
+  assert.ok(!input.includes('"type":"reasoning"'), "foreign reasoning item must be dropped");
+  assert.ok(input.includes('"a"'), "the text is kept");
+});

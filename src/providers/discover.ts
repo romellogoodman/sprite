@@ -130,6 +130,10 @@ export function ollamaFound(spec: string, show: any, ps: any, model: string): Fo
     const m = /^\s*num_ctx\s+(\d+)/m.exec(String(show?.parameters ?? ""));
     effective = m ? Number(m[1]) : undefined;
   }
+  // Not running yet and no pinned num_ctx: its window isn't knowable until the
+  // first request loads it (and the server may have OLLAMA_CONTEXT_LENGTH set).
+  // Report unknown and re-probe next turn rather than caching a guessed 4K.
+  if (effective === undefined && !running) return { retry: true };
   if (effective === undefined) {
     effective = OLLAMA_ASSUMED_CONTEXT;
     how = ` (assumed ${kfmt(OLLAMA_ASSUMED_CONTEXT)}: the server's default when it has under 24 GiB of VRAM)`;

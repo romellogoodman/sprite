@@ -46,10 +46,14 @@ export class ToolCallAssembler {
       opts.outputTokens !== undefined && opts.maxTokens > 0 && opts.outputTokens >= opts.maxTokens / 2;
     const used = new Set(this.entries.map((e) => e.id).filter(Boolean));
     let n = 0;
+    const taken = new Set<string>(); // ids already given to a call in this response
     for (const e of this.entries) {
       if (!e.name && !e.args && !e.id) continue; // empty noise delta
       let id = e.id;
-      while (!id || (!e.id && used.has(id))) id = `call_${++n}`;
+      // Missing id, or a server that repeated one id across calls: mint a
+      // fresh one so each result attaches to its own call.
+      while (!id || taken.has(id) || (id !== e.id && used.has(id))) id = `call_${++n}`;
+      taken.add(id);
       used.add(id);
       const block: ToolCallBlock = { type: "toolCall", id, name: e.name, args: {} };
       const parsed = parseArgs(e.args);

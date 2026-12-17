@@ -372,3 +372,15 @@ test("detectCompat", () => {
   assert.equal(detectCompat("https://example.com/v1", "m").maxTokensField, "max_completion_tokens");
   assert.equal(detectCompat("http://localhost:1234/v1", "m", { maxTokensField: "max_completion_tokens" }).maxTokensField, "max_completion_tokens");
 });
+
+test("assembler: a server that repeats one id across calls gets distinct ids", async () => {
+  const { ToolCallAssembler } = await import("./assemble.js");
+  const a = new ToolCallAssembler();
+  a.push({ index: 0, id: "call_0", name: "read_file", args: '{"path":"a"}' });
+  a.push({ index: 1, id: "call_0", name: "read_file", args: '{"path":"b"}' });
+  const { calls } = a.finish({ finishReason: "tool_calls", maxTokens: 1000 });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].id, "call_0");
+  assert.notEqual(calls[1].id, "call_0");
+  assert.deepEqual(calls.map((c) => c.args.path), ["a", "b"]);
+});

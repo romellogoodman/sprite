@@ -73,9 +73,13 @@ test("ollama: running ctx, num_ctx, and assumed 4K", () => {
   const b = ollamaFound("ollama/m", { ...show, parameters: "num_ctx    8192\nstop x" }, undefined, "m");
   assert.equal(b.contextWindow, 8192);
   assert.match(b.notice!, /OLLAMA_CONTEXT_LENGTH/);
+  // Not running yet, nothing pinned: unknown and re-probed, not a cached 4K guess.
   const c = ollamaFound("ollama/m", show, undefined, "m");
-  assert.equal(c.contextWindow, 4096);
-  assert.match(c.notice!, /assumed 4K/);
+  assert.deepEqual(c, { retry: true });
+  // Running but the server doesn't report its window: assume the 4K default.
+  const d = ollamaFound("ollama/m", show, { models: [{ name: "m" }] }, "m");
+  assert.equal(d.contextWindow, 4096);
+  assert.match(d.notice!, /assumed 4K/);
 });
 
 test("openrouter and llama.cpp parsers", () => {

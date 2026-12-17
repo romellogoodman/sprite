@@ -178,7 +178,7 @@ const STOP: Record<string, StopReason> = {
   max_tokens: "length",
 };
 
-function fromAnthropic(msg: Anthropic.Message): AssistantMessage {
+function fromAnthropic(msg: Anthropic.Message, provider: string): AssistantMessage {
   const content: AssistantMessage["content"] = [];
   for (const b of msg.content) {
     if (b.type === "text") content.push({ type: "text", text: b.text });
@@ -199,7 +199,7 @@ function fromAnthropic(msg: Anthropic.Message): AssistantMessage {
   return {
     role: "assistant",
     content,
-    provider: "anthropic",
+    provider,
     model: msg.model,
     stopReason: STOP[msg.stop_reason ?? ""] ?? "stop",
     usage: {
@@ -259,15 +259,20 @@ function mapError(err: unknown, signal?: AbortSignal): unknown {
 export function createAnthropicProvider(opts: {
   apiKey: string;
   baseURL?: string;
+  /** Configured provider name (a proxy or third-party Anthropic-type endpoint
+   * has its own). Stamped on messages so normalize can tell whose thinking
+   * signatures they carry; defaults to "anthropic". */
+  id?: string;
 }): Provider {
   const client = new Anthropic({ apiKey: opts.apiKey, baseURL: opts.baseURL });
+  const id = opts.id ?? "anthropic";
   return {
-    id: "anthropic",
+    id,
     async stream(req: StreamRequest, onEvent: (e: StreamEvent) => void) {
       try {
         const tools = toAnthropicTools(req.tools);
         const messages = toAnthropicMessages(
-          normalizeMessages(req.messages, { provider: "anthropic", model: req.model, idPattern: ID_PATTERN, maxIdLength: MAX_ID_LENGTH }),
+          normalizeMessages(req.messages, { provider: id, model: req.model, idPattern: ID_PATTERN, maxIdLength: MAX_ID_LENGTH }),
         );
         // Side calls (compaction, classifier) are one-offs: no thinking/effort
         // params, no cache breakpoints (a cache write would only add cost),
@@ -291,7 +296,7 @@ export function createAnthropicProvider(opts: {
         const stream = client.messages.stream(body, { signal: req.signal });
         stream.on("text", (delta) => onEvent({ type: "text", delta }));
         stream.on("thinking", (delta) => onEvent({ type: "thinking", delta }));
-        return fromAnthropic(await stream.finalMessage());
+        return fromAnthropic(await stream.finalMessage(), id);
       } catch (err) {
         throw mapError(err, req.signal);
       }
