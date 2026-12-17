@@ -191,7 +191,7 @@ type Raw = { name: string; args: Obj };
 
 function fromJsonObject(o: unknown): Raw | undefined {
   if (!isObj(o) || typeof o.name !== "string") return undefined;
-  let args = o.arguments ?? o.parameters ?? {};
+  let args: unknown = o.arguments ?? o.parameters ?? {};
   if (typeof args === "string") args = parseJson(args);
   return isObj(args) ? { name: o.name, args } : undefined;
 }
