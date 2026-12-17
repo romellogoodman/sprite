@@ -1,6 +1,7 @@
 import type { Provider } from "./types.js";
 import { createAnthropicProvider } from "./anthropic.js";
 import { createChatProvider } from "./openai-chat.js";
+import { createResponsesProvider } from "./openai-responses.js";
 import { AuthError, ProviderError } from "./errors.js";
 import { loadKey, loadProviders, ConfigError } from "../config.js";
 import { findModel, MODELS } from "../models.js";
@@ -154,9 +155,13 @@ export function resolveTarget(spec: string, opts: { sessionId?: string } = {}): 
         sessionId: opts.sessionId,
       });
     } else {
-      throw new ProviderError(
-        "The OpenAI Responses adapter isn't available yet; use openrouter/… or a chat-type provider",
-      );
+      provider = createResponsesProvider({
+        id: name,
+        baseUrl: config.baseUrl!,
+        apiKey,
+        headers: config.headers,
+        sessionId: opts.sessionId,
+      });
     }
   } catch (err) {
     if (err instanceof ProviderError) throw err;
