@@ -46,7 +46,7 @@ Only the first `/` splits the provider from the model, so ids that contain slash
 
 ### Anthropic
 
-The default. Set `ANTHROPIC_API_KEY`, or launch `sprite` and paste a key at the login prompt (saved to `~/.config/sprite/config.json`, mode 0600). `--model claude-opus-5-5`, `--model claude-sonnet-5-5` and so on; a dated or unlisted id still works, it just has no known context window (see below). `ANTHROPIC_BASE_URL` is honored by the SDK; for a proxy that should apply per provider, set `baseUrl` on the `anthropic` entry in `providers.json`.
+The default. Set `ANTHROPIC_API_KEY`, or launch `sprite` and run `/login` (the key is saved to `~/.config/sprite/config.json`, mode 0600). `--model claude-opus-5-5`, `--model claude-sonnet-5-5` and so on; a dated or unlisted id still works, it just has no known context window (see below). `ANTHROPIC_BASE_URL` is honored by the SDK; for a proxy that should apply per provider, set `baseUrl` on the `anthropic` entry in `providers.json`.
 
 ### OpenAI
 
@@ -144,9 +144,9 @@ A provider name is letters, digits, `.`, `_`, `-` (no `/`).
 For a provider that has `apiKeyEnv`, sprite looks for the key in this order:
 
 1. the environment variable named by `apiKeyEnv` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `LMSTUDIO_API_KEY`, or your own);
-2. `~/.config/sprite/config.json` (`keys.<provider>`, file mode 0600), written by the interactive login.
+2. `~/.config/sprite/config.json` (`keys.<provider>`, file mode 0600), written by `/login`.
 
-If neither has a key, the TUI shows a login prompt for that provider; headless (`-p`) exits 1 and names the variable to set. A provider on a loopback `baseUrl` (`localhost`, `127.0.0.1`, `::1`) works with no key at all. `/logout` forgets the stored key of the current model's provider (environment variables are untouched). Keys are never passed to `bash` commands.
+If neither has a key, the TUI starts normally and shows a notice to run `/login`; headless (`-p`) exits 1, says to run `sprite` and use `/login`, and names the variable to set. A provider on a loopback `baseUrl` (`localhost`, `127.0.0.1`, `::1`) works with no key at all. `/logout` forgets the stored key of the current model's provider (environment variables are untouched). Keys are never passed to `bash` commands.
 
 ### Choosing a model
 
